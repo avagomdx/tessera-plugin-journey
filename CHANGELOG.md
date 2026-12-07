@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6 - 2026-12-07
+- "Now" in the time picker puts today and the time of this minute in the field and stays; "Done" takes it. Leaving at
+  this minute is leaving now, so the tile follows the clock again.
+
 ## 0.4.5 - 2026-12-07
 - The time picker works as a phone's time field: the time as four digits beside a key pad. Typing fills the digits from
   the left and the cursor moves on by itself (a 7 for the hour is 07); a tap on a digit puts the cursor there, and

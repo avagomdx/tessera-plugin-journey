@@ -1569,15 +1569,17 @@ class RouteCard : public tessera::Card, public Lit {
     } else if (act == MINUS30 || act == MINUS15 || act == PLUS15 || act == PLUS30) {
       step(act == MINUS30 ? -30 : act == MINUS15 ? -15 : act == PLUS15 ? 15 : 30);
     } else if (act == NOW) {
-      if (plugin_->when()) plugin_->set_when(tile_, 0, false);
-      draft_ = plugin_->route(tile_);
-      show(View::ROUTE);
+      // Now: today, the time of this minute, in the field; Done takes it.
+      hold(tessera::epoch());
+      cursor_ = 0;
     } else if (act == DONE) {
-      // A time today that has passed is tomorrow's, as a phone's alarm takes it.
+      // A time today that has passed is tomorrow's, as a phone's alarm takes it. Leaving at this minute is leaving now:
+      // the tile then follows the clock again.
       uint32_t moment = picked();
       const uint32_t now = tessera::epoch();
       if (moment + 60 < now) moment += 86400;
-      plugin_->set_when(tile_, moment, pick_arrive_);
+      const bool now_minute = moment <= now + 59;
+      plugin_->set_when(tile_, now_minute && !pick_arrive_ ? 0 : moment, pick_arrive_);
       draft_ = plugin_->route(tile_);
       show(View::ROUTE);
     }
