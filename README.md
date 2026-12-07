@@ -8,6 +8,15 @@ The journeys come from [Transitous](https://transitous.org), a free and open rou
 where the operators share them, the live times) of the Netherlands and many other countries. It needs no account and
 no key.
 
+## What it looks like
+
+On a 4-inch Guition screen (480 × 480), from Doorn, De Wijngaard to Arnhem, Museum Arnhem. These are illustrations:
+Tessera draws the real tile with its own fonts and layout, so the details differ.
+
+| The tile | The steps (a tap on a journey) | A longer journey: page keys |
+|---|---|---|
+| <img src="docs/screenshots/journeys.png" width="260" alt="Three journeys with leave and arrive times, lines and transfers"> | <img src="docs/screenshots/steps.png" width="260" alt="The steps of a journey: bus 56, a train, bus 303, with the changes"> | <img src="docs/screenshots/steps-page.png" width="260" alt="Steps with a key at the bottom right for the next page"> |
+
 ## Set up
 
 1. In the Tessera app: **Plugins → Add with a link**, and paste the link of this repository.
