@@ -43,9 +43,10 @@
     "when_word": "Vertrek",
     "now_word": "Nu",
     "today": "Vandaag",
-    "leave_at": "Vertrekken op",
     "hour_key": "1u",
-    "done": "Klaar"
+    "done": "Klaar",
+    "arrive_word": "Aankomst",
+    "arrive_head": "Aankomst {when}"
   },
   "app": {
     "name": "Journey planner",

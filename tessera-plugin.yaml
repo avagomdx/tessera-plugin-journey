@@ -121,3 +121,22 @@ fetch:
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
       limit: 12
+  # The journey that arrives before a time (arriveBy): for a time to arrive chosen on the screen, and the journeys
+  # before it, one ask at a time.
+  - id: trips_by
+    asked: [from, to, time]
+    url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&time={time}&arriveBy=true&detailedLegs=false&detailedTransfers=false&maxItineraries=1&numItineraries=1
+    every: 2m
+    map:
+      items: "$.itineraries[*].legs[*]"
+      fields:
+        mode: mode
+        line: displayName
+        head: headsign
+        from: from.name
+        track: from.track
+        to: to.name
+        at: { path: startTime, as: epoch }
+        plan: { path: scheduledStartTime, as: epoch }
+        end: { path: endTime, as: epoch }
+      limit: 12

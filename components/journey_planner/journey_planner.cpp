@@ -178,6 +178,7 @@ void JourneyPlanner::load() {
   parts.push_back(part);
   if (parts.size() >= 4) screen_ = Route{{parts[0], parts[1]}, {parts[2], parts[3]}};
   if (parts.size() >= 5) when_ = static_cast<uint32_t>(strtoul(parts[4].c_str(), nullptr, 10));
+  if (parts.size() >= 6) arrive_ = parts[5] == "a";
   version_++;
 }
 
@@ -192,10 +193,11 @@ void JourneyPlanner::set_screen_route(const Route &route) {
   tessera::refresh();
 }
 
-void JourneyPlanner::set_when(int tile, uint32_t when) {
+void JourneyPlanner::set_when(int tile, uint32_t when, bool arrive) {
   if (!screen_.valid()) screen_ = default_route(tile);
   if (!screen_.valid()) return;
   when_ = when;
+  arrive_ = when && arrive;
   legs_.clear();
   wait_ = "waiting";
   stale_ = false;
@@ -205,7 +207,8 @@ void JourneyPlanner::set_when(int tile, uint32_t when) {
   tessera::refresh();
 }
 
-// The text entity: "from id|from name|to id|to name|when" (when: seconds since 1970, 0 for now).
+// The text entity: "from id|from name|to id|to name|when|d" (when: seconds since 1970, 0 for now; d to leave then, a to
+// arrive by then).
 void JourneyPlanner::save() {
   if (!route_) return;
   auto clean = [](std::string text) {
@@ -214,7 +217,7 @@ void JourneyPlanner::save() {
   };
   const std::string value = screen_.valid() ? clean(screen_.from.id) + "|" + clean(screen_.from.name) + "|" +
                                                   clean(screen_.to.id) + "|" + clean(screen_.to.name) + "|" +
-                                                  std::to_string(when_)
+                                                  std::to_string(when_) + (arrive_ ? "|a" : "|d")
                                             : std::string();
   route_->make_call().set_value(value).perform();
 }
@@ -224,7 +227,7 @@ static std::string iso_time(uint32_t epoch);
 void JourneyPlanner::ask_trips() {
   JsonDocument request;
   // A time chosen: the journeys from then on ("trips_later" takes a time); else from now.
-  request["ask"] = when_ ? "fetch:trips_later" : "fetch:trips_for";
+  request["ask"] = !when_ ? "fetch:trips_for" : arrive_ ? "fetch:trips_by" : "fetch:trips_later";
   request["data"]["from"] = screen_.from.id;
   request["data"]["to"] = screen_.to.id;
   if (when_) request["data"]["time"] = iso_time(when_);
@@ -239,6 +242,7 @@ void JourneyPlanner::on_interval(uint32_t now_ms) {
   const uint32_t now = tessera::epoch();
   if (when_ && now && now > when_ + 60) {
     when_ = 0;
+    arrive_ = false;
     asked_ms_ = 0;
     save();
     version_++;
@@ -265,15 +269,16 @@ static std::string iso_time(uint32_t epoch) {
 // How many journeys the plugin asks for after the first one, one ask each.
 static constexpr int LATER_JOURNEYS = 3;
 
-const std::vector<std::vector<Leg>> &JourneyPlanner::later(const Route &route, uint32_t after) {
+const std::vector<std::vector<Leg>> &JourneyPlanner::later(const Route &route, uint32_t after, bool earlier) {
   static const std::vector<std::vector<Leg>> none;
   if (!route.valid() || !after) return none;
-  const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(after);
+  const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(after) + (earlier ? "<" : ">");
   const uint32_t now_ms = millis();
   if (key != later_key_ || !later_ms_ || now_ms - later_ms_ >= 120000) {
     if (key != later_key_) later_legs_.clear();
     later_key_ = key;
     later_route_ = route;
+    later_earlier_ = earlier;
     later_ms_ = now_ms;
     later_round_ = 0;
     later_next_.clear();
@@ -284,7 +289,7 @@ const std::vector<std::vector<Leg>> &JourneyPlanner::later(const Route &route, u
 
 void JourneyPlanner::ask_later(uint32_t after) {
   JsonDocument request;
-  request["ask"] = "fetch:trips_later";
+  request["ask"] = later_earlier_ ? "fetch:trips_by" : "fetch:trips_later";
   request["data"]["from"] = later_route_.from.id;
   request["data"]["to"] = later_route_.to.id;
   request["data"]["time"] = iso_time(after);
@@ -320,11 +325,15 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     // the next round (in two minutes) tries again.
     const std::vector<Leg> legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : std::vector<Leg>();
     if (!legs.empty()) later_next_.push_back(legs);
-    // The next ask starts after the last journey that came leaves (not after its last change).
-    uint32_t last = 0;
-    for (const Journey &j : journeys_of(legs)) last = std::max(last, j.departs());
+    // The next ask starts after the last journey that came leaves (not after its last change); for a time to arrive,
+    // it ends before the first one that came arrives.
+    uint32_t last = 0, first_end = 0;
+    for (const Journey &j : journeys_of(legs)) {
+      last = std::max(last, j.departs());
+      first_end = first_end ? std::min(first_end, j.arrives()) : j.arrives();
+    }
     if (later_round_ == 1 || !legs.empty()) later_legs_ = later_next_;
-    if (!legs.empty() && later_round_ < LATER_JOURNEYS) ask_later(last + 60);
+    if (!legs.empty() && later_round_ < LATER_JOURNEYS) ask_later(later_earlier_ ? first_end - 60 : last + 60);
   } else if (re && re == search_ask_) {
     found_.clear();
     if (ok) {
@@ -349,10 +358,16 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
 static std::vector<Journey> journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
                                                 const Route &route) {
   std::vector<Journey> all = journeys_of(first);
-  uint32_t last = 0;
-  for (const Journey &j : all) last = std::max(last, j.departs());
-  if (last) {
-    for (const std::vector<Leg> &answer : plugin->later(route, last + 60))
+  // For a time to arrive: the journeys before the first one; else the ones after the last.
+  const bool earlier = plugin->changed() && plugin->arrive();
+  uint32_t last = 0, first_end = 0;
+  for (const Journey &j : all) {
+    last = std::max(last, j.departs());
+    first_end = first_end ? std::min(first_end, j.arrives()) : j.arrives();
+  }
+  const uint32_t moment = earlier ? (first_end > 60 ? first_end - 60 : 0) : (last ? last + 60 : 0);
+  if (moment) {
+    for (const std::vector<Leg> &answer : plugin->later(route, moment, earlier))
       for (Journey &j : journeys_of(answer)) all.push_back(std::move(j));
   }
   std::stable_sort(all.begin(), all.end(), [](const Journey &a, const Journey &b) { return a.departs() < b.departs(); });
@@ -461,7 +476,10 @@ class JourneysTile : public tessera::Tile {
     if (head.empty() || screen) head = route.valid() ? route.from.name + arrow(Font::BODY) + route.to.name : std::string();
     // A time chosen on the screen: the head starts with it, in the screen's blue ("Tomorrow 07:30 · ...").
     const uint32_t when = plugin_->when();
-    if (when) head = when_text(plugin_, when) + "  ·  " + head;
+    if (when)
+      head = (plugin_->arrive() ? tessera::fill(plugin_->text("arrive_head"), "when", when_text(plugin_, when))
+                                : when_text(plugin_, when)) +
+             "  ·  " + head;
     ui::set_text(head_, head);
     ui::set_color(head_, when ? theme::ACCENT : theme::MUTED);
 
@@ -1138,14 +1156,27 @@ class RouteCard : public tessera::Card {
 
   // ---- The picker: when to leave ----
 
-  enum Pick : uint8_t { DAY_BACK, DAY_ON, HOUR_BACK, QUARTER_BACK, QUARTER_ON, HOUR_ON, NOW, DONE, PICKS };
+  enum Pick : uint8_t { DAY_BACK, DAY_ON, HOUR_BACK, QUARTER_BACK, QUARTER_ON, HOUR_ON, NOW, DONE, DEPART, ARRIVE, PICKS };
 
   void make_picker(lv_obj_t *parent) {
     picker_ = group(parent, w_, h_);
-    const int sh = ui::line_height(Font::BODY), g = ui::px(8);
-    lv_obj_t *title = text_at(picker_, Font::BODY, theme::MUTED, 0, 0, w_);
-    ui::set_text(title, plugin_->text("leave_at"));
+    const int g = ui::px(8);
     lv_obj_t *label = nullptr;
+
+    // Leave or arrive: two halves of one pill, the chosen one filled in the screen's blue.
+    const int seg_h = key_h_, inset = ui::px(4);
+    panel(picker_, 0, 0, w_, seg_h, theme::TRACK, seg_h / 2);
+    const int half_w = w_ / 2;
+    picks_[DEPART] = {0, 0, half_w, seg_h};
+    picks_[ARRIVE] = {half_w, 0, w_ - half_w, seg_h};
+    seg_fill_ = panel(picker_, inset, inset, half_w - inset, seg_h - 2 * inset, theme::ACCENT, (seg_h - 2 * inset) / 2);
+    depart_label_ = text_at(picker_, Font::BODY_LARGE, theme::ON_ACCENT, 0, (seg_h - ui::line_height(Font::BODY_LARGE)) / 2,
+                            half_w, LV_TEXT_ALIGN_CENTER);
+    arrive_label_ = text_at(picker_, Font::BODY_LARGE, theme::INK, half_w, (seg_h - ui::line_height(Font::BODY_LARGE)) / 2,
+                            w_ - half_w, LV_TEXT_ALIGN_CENTER);
+    ui::set_text(depart_label_, plugin_->text("when_word"));
+    ui::set_text(arrive_label_, plugin_->text("arrive_word"));
+    const int sh = seg_h;
     const bool minus = ui::covers("−", Font::BODY_LARGE);
     const std::string m = minus ? "−" : "-";
 
@@ -1205,6 +1236,7 @@ class RouteCard : public tessera::Card {
     const uint32_t now = tessera::epoch();
     if (!now) return;  // the clock is not set yet
     pick_ = plugin_->when() ? plugin_->when() : next_quarter(now);
+    pick_arrive_ = plugin_->arrive();
     show(View::PICK);
   }
 
@@ -1213,6 +1245,10 @@ class RouteCard : public tessera::Card {
     for (int i = 0; i < PICKS; i++)
       if (x >= picks_[i].x && x < picks_[i].x + picks_[i].w && y >= picks_[i].y && y < picks_[i].y + picks_[i].h) hit = i;
     if (hit < 0) return;
+    if (hit == DEPART || hit == ARRIVE) {
+      pick_arrive_ = hit == ARRIVE;
+      return;
+    }
     const uint32_t now = tessera::epoch();
     const int32_t steps[] = {-86400, 86400, -3600, -900, 900, 3600};
     if (hit <= HOUR_ON) {
@@ -1221,11 +1257,11 @@ class RouteCard : public tessera::Card {
       const uint32_t first = next_quarter(now);
       pick_ = static_cast<uint32_t>(std::max<int64_t>(first, std::min<int64_t>(next, now + 14 * 86400)));
     } else if (hit == NOW) {
-      if (plugin_->when()) plugin_->set_when(tile_, 0);
+      if (plugin_->when()) plugin_->set_when(tile_, 0, false);
       draft_ = plugin_->route(tile_);
       show(View::ROUTE);
     } else {
-      plugin_->set_when(tile_, pick_);
+      plugin_->set_when(tile_, pick_, pick_arrive_);
       draft_ = plugin_->route(tile_);
       show(View::ROUTE);
     }
@@ -1246,6 +1282,7 @@ class RouteCard : public tessera::Card {
       ui::set_text(from_name_, draft_.from.name.empty() ? plugin_->text("tap_to_choose") : draft_.from.name);
       ui::set_text(to_name_, draft_.to.name.empty() ? plugin_->text("tap_to_choose") : draft_.to.name);
       const uint32_t when = plugin_->when();
+      ui::set_text(when_word_, plugin_->text(plugin_->arrive() ? "arrive_word" : "when_word"));
       ui::set_text(when_value_, when ? when_text(plugin_, when) : plugin_->text("now_word"));
       shown(reset_, plugin_->changed());
       shown(reset_label_, plugin_->changed());
@@ -1261,6 +1298,12 @@ class RouteCard : public tessera::Card {
                               : days == 1 ? tessera::days_text(1)
                                           : tessera::date_text(pick_);
       ui::set_text(day_label_, day);
+      // The chosen half of leave/arrive.
+      const int half_w = w_ / 2, inset = ui::px(4);
+      lv_obj_set_x(seg_fill_, pick_arrive_ ? half_w : inset);
+      lv_obj_set_width(seg_fill_, (pick_arrive_ ? w_ - half_w : half_w) - inset);
+      ui::set_color(depart_label_, pick_arrive_ ? theme::INK : theme::ON_ACCENT);
+      ui::set_color(arrive_label_, pick_arrive_ ? theme::ON_ACCENT : theme::INK);
       ui::set_text(time_label_, tessera::clock_text(pick_));
       ui::set_color(day_label_, theme::INK);
       ui::set_color(time_label_, theme::INK);
@@ -1308,6 +1351,7 @@ class RouteCard : public tessera::Card {
   bool editing_from_ = true, icons_ = true;
   std::string typed_, asked_;
   uint32_t typed_ms_ = 0, pick_ = 0;
+  bool pick_arrive_ = false;
   Font time_font_ = Font::HEADLINE;
   std::vector<Key> keys_;
   std::vector<Panel> panels_;
@@ -1316,7 +1360,7 @@ class RouteCard : public tessera::Card {
   lv_obj_t *overview_{}, *search_{}, *picker_{}, *from_icon_{}, *to_icon_{}, *from_word_{}, *to_word_{}, *from_name_{},
       *to_name_{}, *swap_icon_{}, *when_icon_{}, *when_word_{}, *when_value_{}, *when_next_{}, *reset_{},
       *reset_label_{}, *note_{}, *typed_label_{}, *day_back_{}, *day_on_{}, *day_label_{}, *time_label_{},
-      *now_label_{}, *done_label_{};
+      *now_label_{}, *done_label_{}, *seg_fill_{}, *depart_label_{}, *arrive_label_{};
   lv_obj_t *step_labels_[4] = {};
   lv_obj_t *results_[MAX_RESULTS] = {};
 };

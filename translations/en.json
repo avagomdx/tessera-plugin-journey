@@ -43,9 +43,10 @@
     "when_word": "Leave",
     "now_word": "Now",
     "today": "Today",
-    "leave_at": "Leave at",
     "hour_key": "1h",
-    "done": "Done"
+    "done": "Done",
+    "arrive_word": "Arrive",
+    "arrive_head": "Arrive {when}"
   },
   "app": {
     "name": "Journey planner",

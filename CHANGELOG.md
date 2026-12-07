@@ -1,8 +1,9 @@
 # Changelog
 
 ## 0.4.0 - 2026-12-07
-- Plan for later: "Leave" on the route card opens a picker with the day (back and forward, up to two weeks) and the
-  time (an hour or a quarter back and on), with "Now" and "Done". The tile's head then starts with that day and time
+- Plan for later: "Leave" on the route card opens a picker: Leave or Arrive at the top (two halves of one pill), the
+  day (back and forward, up to two weeks), the time (an hour or a quarter back and on), "Now" and "Done". With Arrive
+  the tile shows the journeys that arrive before that time, the last one closest to it. The tile's head then starts with that day and time
   in blue, and a journey on another day says which. Once the time has passed, the tile plans from now again.
 - The route card is new: From and To in one panel with a round key to swap them, when to leave in a panel under it,
   and "Default route" at the foot.

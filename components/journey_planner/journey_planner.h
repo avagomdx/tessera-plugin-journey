@@ -68,13 +68,16 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   void set_screen_route(const Route &route);
   void forget_screen_route() {
     when_ = 0;
+    arrive_ = false;
     set_screen_route(Route{});
   }
 
   // When to leave, chosen on the screen (seconds since 1970); 0 for now. Choosing a time makes the tile's route the
   // screen's, so the plugin asks for the journeys itself. Kept with the route, until the time has passed.
   uint32_t when() const { return when_; }
-  void set_when(int tile, uint32_t when);
+  // Whether that time is when to arrive (the journeys that arrive before it) rather than when to leave.
+  bool arrive() const { return when_ && arrive_; }
+  void set_when(int tile, uint32_t when, bool arrive = false);
 
   // The journeys of the screen's route, and whether they came: "" when they did, else "waiting" or "failed".
   const std::vector<Leg> &screen_legs() const { return legs_; }
@@ -85,7 +88,8 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // The journeys after `after` (seconds since 1970) for a route: a tile asks, the plugin asks the app at most every two
   // minutes for the same route, and at once for another route or time. The legs of each answer apart, so legs of
   // different answers never end up in one journey. Empty while none came.
-  const std::vector<std::vector<Leg>> &later(const Route &route, uint32_t after);
+  // With `earlier`: the journeys that arrive before `after` instead, for a time to arrive.
+  const std::vector<std::vector<Leg>> &later(const Route &route, uint32_t after, bool earlier = false);
 
   // A tile says it is on the glass, so the plugin asks for the journeys only while someone can see them.
   void seen() { seen_ms_ = millis(); }
@@ -103,6 +107,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   text::Text *route_{};
   Route screen_;
   uint32_t when_ = 0;
+  bool arrive_ = false;
   Route defaults_[MAX_TILES];
   uint32_t chosen_[MAX_TILES] = {};
   std::vector<Leg> legs_;
@@ -114,6 +119,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // many asks this round made.
   void ask_later(uint32_t after);
   Route later_route_;
+  bool later_earlier_ = false;
   std::string later_key_;
   std::vector<std::vector<Leg>> later_legs_, later_next_;
   uint32_t later_ask_ = 0, later_ms_ = 0;
