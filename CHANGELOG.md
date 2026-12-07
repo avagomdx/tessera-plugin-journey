@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 - 2026-12-07
+- Fixed: "No journeys found" on a route with long bus and train lines. Its answer grew over the 64 KB Tessera takes, so
+  the tile kept journeys that had all left. It now asks for two journeys at a time, and the two after them separately.
+- When the journeys the tile has have all left and new ones are not in yet, it says it is waiting for the planner.
+
 ## 0.3.0 - 2026-12-07
 - A new look: per journey the times large with an arrow icon, how long until it leaves in a badge, the vehicles as
   chips with a bus or a train icon in their own colour (bus amber, train blue, tram and metro purple), and how long

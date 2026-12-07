@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -193,6 +194,35 @@ void JourneyPlanner::on_interval(uint32_t now_ms) {
   if (!asked_ms_ || now_ms - asked_ms_ >= every) ask_trips();
 }
 
+// "2026-12-07T18:20:00Z": a moment as the planner takes it.
+static std::string iso_time(uint32_t epoch) {
+  const time_t t = static_cast<time_t>(epoch);
+  struct tm utc {};
+  gmtime_r(&t, &utc);
+  char text[24];
+  strftime(text, sizeof text, "%Y-%m-%dT%H:%M:%SZ", &utc);
+  return text;
+}
+
+const std::vector<Leg> &JourneyPlanner::later(const Route &route, uint32_t after) {
+  static const std::vector<Leg> none;
+  if (!route.valid() || !after) return none;
+  const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(after);
+  const uint32_t now_ms = millis();
+  if (key != later_key_ || !later_ms_ || now_ms - later_ms_ >= 120000) {
+    if (key != later_key_) later_legs_.clear();
+    later_key_ = key;
+    later_ms_ = now_ms;
+    JsonDocument request;
+    request["ask"] = "fetch:trips_later";
+    request["data"]["from"] = route.from.id;
+    request["data"]["to"] = route.to.id;
+    request["data"]["time"] = iso_time(after);
+    later_ask_ = tessera::send(this, request.as<JsonObjectConst>());
+  }
+  return later_legs_;
+}
+
 void JourneyPlanner::search(const std::string &query) {
   JsonDocument request;
   request["ask"] = "fetch:stop_search";
@@ -216,6 +246,8 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     } else {
       stale_ = true;  // keep the journeys we had, and say they may be old
     }
+  } else if (re && re == later_ask_) {
+    if (ok) later_legs_ = legs_of(m["result"]["items"].as<JsonArrayConst>());
   } else if (re && re == search_ask_) {
     found_.clear();
     if (ok) {
@@ -326,7 +358,20 @@ class JourneysTile : public tessera::Tile {
     if (head.empty() || screen) head = route.valid() ? route.from.name + arrow(Font::BODY) + route.to.name : std::string();
     ui::set_text(head_, head);
 
-    journeys_ = journeys_of(screen ? plugin_->screen_legs() : own_legs_);
+    // The first two journeys, then the two after them (asked by the plugin with the time after the last one).
+    std::vector<Leg> legs = screen ? plugin_->screen_legs() : own_legs_;
+    uint32_t last = 0;
+    for (const Journey &j : journeys_of(legs)) last = std::max(last, j.departs());
+    if (last) {
+      for (const Leg &leg : plugin_->later(route, last + 60)) legs.push_back(leg);
+    }
+    journeys_ = journeys_of(legs);
+    // A journey can come twice (both answers have it): keep one.
+    journeys_.erase(std::unique(journeys_.begin(), journeys_.end(),
+                                [](const Journey &a, const Journey &b) {
+                                  return a.departs() == b.departs() && a.arrives() == b.arrives();
+                                }),
+                    journeys_.end());
     const std::string &wait = screen ? plugin_->screen_wait() : own_wait_;
     const bool stale = screen ? plugin_->screen_stale() : own_stale_;
     // The journeys you can still make: not gone, and not leaving before you could walk to the stop.
@@ -334,7 +379,7 @@ class JourneysTile : public tessera::Tile {
     for (const Journey &j : journeys_)
       if (now && j.departs() + 30 >= now + static_cast<uint32_t>(walk_) * 60) shown_.push_back(j.departs());
     const char *why = !route.valid() ? "choose" : !now ? "waiting" : !wait.empty() && journeys_.empty() ? (wait == "failed" ? "failed" : "waiting")
-                                                : shown_.empty() ? "none" : nullptr;
+                                                : shown_.empty() ? (stale ? "waiting" : "none") : nullptr;
     ui::set_text(note_, why ? plugin_->text(why) : (stale && shown_.size() < rows_.size() ? plugin_->text("old") : ""));
     if (!why && stale && shown_.size() < rows_.size())
       lv_obj_set_pos(note_, 0, rows_[shown_.size()].y + gap_);
@@ -620,7 +665,13 @@ class TripCard : public tessera::Card {
     version_ = plugin_->version();
     steps_.clear();
     const uint32_t chosen = plugin_->chosen(tile_);
-    const std::vector<Journey> all = journeys_of(plugin_->changed() ? plugin_->screen_legs() : own_legs_);
+    std::vector<Leg> legs = plugin_->changed() ? plugin_->screen_legs() : own_legs_;
+    uint32_t last = 0;
+    for (const Journey &j : journeys_of(legs)) last = std::max(last, j.departs());
+    if (last) {
+      for (const Leg &leg : plugin_->later(plugin_->route(tile_), last + 60)) legs.push_back(leg);
+    }
+    const std::vector<Journey> all = journeys_of(legs);
     const Journey *found = nullptr;
     for (const Journey &j : all)
       if (j.departs() == chosen) found = &j;

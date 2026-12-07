@@ -74,6 +74,10 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   bool screen_stale() const { return stale_; }
   uint32_t version() const { return version_; }
 
+  // The journeys after `after` (seconds since 1970) for a route: a tile asks, the plugin asks the app at most every two
+  // minutes for the same route, and at once for another route or time. Empty while none came.
+  const std::vector<Leg> &later(const Route &route, uint32_t after);
+
   // A tile says it is on the glass, so the plugin asks for the journeys only while someone can see them.
   void seen() { seen_ms_ = millis(); }
 
@@ -94,6 +98,10 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::string wait_ = "waiting";
   bool stale_ = false, loaded_ = false;
   uint32_t version_ = 0, seen_ms_ = 0, asked_ms_ = 0, trips_ask_ = 0, search_ask_ = 0;
+  // The journeys after the first ones ("trips_later"): for which route and time, and when they were asked.
+  std::string later_key_;
+  std::vector<Leg> later_legs_;
+  uint32_t later_ask_ = 0, later_ms_ = 0;
   std::vector<Stop> found_;
   std::string search_wait_;
 };
