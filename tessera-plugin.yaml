@@ -2,7 +2,7 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.1.0
+version: 0.2.0
 # 0.27: nine fields per leg (eight before).
 api: "0.27"
 icon: train
@@ -37,9 +37,10 @@ tiles:
       - { id: walk, kind: number, min: 0, max: 30, step: 1, unit: min, default: 0, label: walk, hint: walk_hint }
       - { id: late, kind: toggle, default: true, label: late, hint: late_hint }
 
-# A tap on a journey opens its steps.
+# A tap on a journey opens its steps; a tap on the route at the top opens the route, to change it on the screen.
 cards:
   - { id: trip, name: card_name }
+  - { id: route, name: route_name, wide: true }
 
 fetch:
   # Stops whose name matches what is typed, for the From and To choices in the editor.
@@ -70,3 +71,33 @@ fetch:
         end: { path: endTime, as: epoch }
       skip: { mode: [WALK] }
       limit: 12
+  # The same as "trips", for the route chosen on the screen: the screen asks it itself, with the two stops.
+  - id: trips_for
+    asked: [from, to]
+    url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&detailedLegs=false&detailedTransfers=false&maxItineraries=3&numItineraries=3
+    every: 2m
+    map:
+      items: "$.itineraries[*].legs[*]"
+      fields:
+        mode: mode
+        line: displayName
+        head: headsign
+        from: from.name
+        track: from.track
+        to: to.name
+        at: { path: startTime, as: epoch }
+        plan: { path: scheduledStartTime, as: epoch }
+        end: { path: endTime, as: epoch }
+      skip: { mode: [WALK] }
+      limit: 12
+  # Stops whose name matches what was typed on the screen's keyboard.
+  - id: stop_search
+    asked: [q]
+    url: https://api.transitous.org/api/v1/geocode?text={q}&type=STOP
+    every: 1d
+    map:
+      items: "$[*]"
+      fields:
+        id: id
+        name: name
+      limit: 5

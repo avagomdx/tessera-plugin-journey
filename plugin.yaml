@@ -1,3 +1,18 @@
 # What a screen gets when it takes this plugin. Tessera includes this file from the screen's <name>.plugins.yaml and
 # adds this plugin's components/ folder as an ESPHome external component.
+
+# The route chosen on the screen ("from id|from name|to id|to name"), kept on the screen so it stays after a restart.
+# Empty: the route set in the editor. Changed only from the screen's route card.
+text:
+  - platform: template
+    id: journey_planner_route
+    name: "Journey route"
+    internal: true
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 255
+    mode: text
+
 journey_planner:
+  route: journey_planner_route

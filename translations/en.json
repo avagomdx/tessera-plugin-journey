@@ -21,7 +21,22 @@
     "train": "Train",
     "track": "platform {track}",
     "change": "Change: {n} min",
-    "gone": "This journey has left"
+    "gone": "This journey has left",
+    "change_route": "Change",
+    "route_title": "Route",
+    "from_word": "From",
+    "to_word": "To",
+    "swap": "Swap",
+    "default_route": "Default route",
+    "key_back": "⌫",
+    "space": "space",
+    "tap_to_choose": "Tap to choose",
+    "screen_route": "Changed on this screen, until Default route",
+    "editor_route": "The route set in the editor",
+    "type_more": "Type two letters or more",
+    "searching": "Searching…",
+    "search_failed": "The planner does not answer",
+    "none_found": "No stop found"
   },
   "app": {
     "name": "Journey planner",
@@ -36,6 +51,7 @@
     "walk": "Walk to the stop",
     "walk_hint": "Minutes to the first stop: journeys you can no longer make are left out.",
     "late": "Show delays",
-    "late_hint": "A journey whose first vehicle runs a minute or more late gets +2 beside it."
+    "late_hint": "A journey whose first vehicle runs a minute or more late gets +2 beside it.",
+    "route_name": "Change the route"
   }
 }

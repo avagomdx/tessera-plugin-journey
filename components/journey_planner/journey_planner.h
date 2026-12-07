@@ -1,28 +1,101 @@
 #pragma once
 #include "esphome/core/component.h"
+#include "esphome/core/hal.h"
+#include "esphome/components/text/text.h"
 #include "esphome/components/smart_display/plugin_api.h"
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace esphome::journey_planner {
 
-// The plugin: one tile type ("journeys") with the next journeys between two stops, and a card ("trip") with the steps of
-// the journey a finger tapped.
+// A stop as the planner names it: its id (for the planner) and its name (for people).
+struct Stop {
+  std::string id, name;
+};
+
+struct Route {
+  Stop from, to;
+  bool valid() const { return !from.id.empty() && !to.id.empty(); }
+};
+
+// A leg by vehicle (the walks are left out): its mode (BUS, RAIL, ...), line, where it heads, the stop it leaves from and
+// its platform, the stop it goes to, and when it leaves (expected and planned) and arrives, in seconds since 1970.
+struct Leg {
+  std::string mode, line, head, from, track, to;
+  uint32_t at = 0, plan = 0, end = 0;
+};
+
+// The legs of a planner's answer, from the items the app maps (tessera-plugin.yaml, fetches "trips" and "trips_for").
+std::vector<Leg> legs_of(JsonArrayConst items);
+
+// The plugin: a tile type ("journeys") with the next journeys between two stops, a card ("trip") with the steps of the
+// journey a finger tapped, and a card ("route") to change the route on the screen.
+//
+// The route: the one chosen in the editor (the tile's options From and To), unless one was chosen on the screen. That
+// one is the screen's, for every Journeys tile on it, kept in the text entity "Journey route" of plugin.yaml so it
+// stays after a restart, until "Default route" on the screen. Its journeys the plugin asks for itself (the fetch
+// "trips_for"), as the editor's route's come to the tile as its data.
 class JourneyPlanner : public Component, public tessera::Plugin {
  public:
   static constexpr int MAX_TILES = 64;
 
   void setup() override;
   float get_setup_priority() const override { return setup_priority::DATA; }
+  void set_route(text::Text *route) { route_ = route; }
+  void on_interval(uint32_t now_ms) override;
+  void on_message(JsonObjectConst message) override;
 
-  // The journey a tap chose, by the tile's index in the layout: when it leaves. A card gets the tile's data, not which
-  // row was tapped, and the rows move as journeys leave, so the card finds its journey again by this time.
+  // The journey a tap chose, by the tile's index in the layout: when it leaves.
   void choose(int tile, uint32_t departs) {
     if (tile >= 0 && tile < MAX_TILES) chosen_[tile] = departs;
   }
   uint32_t chosen(int tile) const { return tile >= 0 && tile < MAX_TILES ? chosen_[tile] : 0; }
 
+  // The editor's route of a tile, so the route card knows it.
+  void remember(int tile, const Route &route) {
+    if (tile >= 0 && tile < MAX_TILES) defaults_[tile] = route;
+  }
+  const Route &default_route(int tile) const {
+    static const Route none;
+    return tile >= 0 && tile < MAX_TILES ? defaults_[tile] : none;
+  }
+
+  // The route chosen on the screen; an empty one when there is none.
+  const Route &screen_route() const { return screen_; }
+  bool changed() const { return screen_.valid(); }
+  Route route(int tile) const { return changed() ? screen_ : default_route(tile); }
+  void set_screen_route(const Route &route);
+  void forget_screen_route() { set_screen_route(Route{}); }
+
+  // The journeys of the screen's route, and whether they came: "" when they did, else "waiting" or "failed".
+  const std::vector<Leg> &screen_legs() const { return legs_; }
+  const std::string &screen_wait() const { return wait_; }
+  bool screen_stale() const { return stale_; }
+  uint32_t version() const { return version_; }
+
+  // A tile says it is on the glass, so the plugin asks for the journeys only while someone can see them.
+  void seen() { seen_ms_ = millis(); }
+
+  // Stops whose name starts with what was typed on the screen: "" while the answer came, "waiting" or "failed".
+  void search(const std::string &query);
+  const std::vector<Stop> &found() const { return found_; }
+  const std::string &search_wait() const { return search_wait_; }
+
  private:
+  void load();
+  void ask_trips();
+
+  text::Text *route_{};
+  Route screen_;
+  Route defaults_[MAX_TILES];
   uint32_t chosen_[MAX_TILES] = {};
+  std::vector<Leg> legs_;
+  std::string wait_ = "waiting";
+  bool stale_ = false, loaded_ = false;
+  uint32_t version_ = 0, seen_ms_ = 0, asked_ms_ = 0, trips_ask_ = 0, search_ask_ = 0;
+  std::vector<Stop> found_;
+  std::string search_wait_;
 };
 
 }  // namespace esphome::journey_planner

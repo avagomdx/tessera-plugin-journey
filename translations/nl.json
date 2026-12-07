@@ -21,7 +21,22 @@
     "train": "Trein",
     "track": "spoor {track}",
     "change": "Overstappen: {n} min",
-    "gone": "Deze reis is al vertrokken"
+    "gone": "Deze reis is al vertrokken",
+    "change_route": "Wijzig",
+    "route_title": "Route",
+    "from_word": "Van",
+    "to_word": "Naar",
+    "swap": "Omwisselen",
+    "default_route": "Standaardroute",
+    "key_back": "⌫",
+    "space": "spatie",
+    "tap_to_choose": "Tik om te kiezen",
+    "screen_route": "Gewijzigd op dit scherm, tot Standaardroute",
+    "editor_route": "De route uit de editor",
+    "type_more": "Typ twee letters of meer",
+    "searching": "Zoeken…",
+    "search_failed": "De planner antwoordt niet",
+    "none_found": "Geen halte gevonden"
   },
   "app": {
     "name": "Journey planner",
@@ -36,6 +51,7 @@
     "walk": "Lopen naar de halte",
     "walk_hint": "Minuten naar de eerste halte: reizen die je niet meer haalt worden weggelaten.",
     "late": "Vertraging tonen",
-    "late_hint": "Een reis waarvan het eerste voertuig een minuut of meer later vertrekt, krijgt +2 erbij."
+    "late_hint": "Een reis waarvan het eerste voertuig een minuut of meer later vertrekt, krijgt +2 erbij.",
+    "route_name": "Route wijzigen"
   }
 }

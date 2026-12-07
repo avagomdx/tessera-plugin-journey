@@ -16,6 +16,8 @@ Tessera draws the real tile with its own fonts and layout, so the details differ
 | The tile | The steps (a tap on a journey) | A longer journey: page keys |
 |---|---|---|
 | <img src="docs/screenshots/journeys.png" width="260" alt="Three journeys with leave and arrive times, lines and transfers"> | <img src="docs/screenshots/steps.png" width="260" alt="The steps of a journey: bus 56, a train, bus 303, with the changes"> | <img src="docs/screenshots/steps-page.png" width="260" alt="Steps with a key at the bottom right for the next page"> |
+| **The route** (a tap on the route at the top) | **Searching a stop** | |
+| <img src="docs/screenshots/route.png" width="260" alt="Route card: From, To, Swap and Default route"> | <img src="docs/screenshots/search.png" width="260" alt="A keyboard with the stops found for UTRECHT C"> | |
 
 ## Set up
 
@@ -29,12 +31,26 @@ Tessera draws the real tile with its own fonts and layout, so the details differ
 
 The tile shows as many journeys as fit: up to three. Give the tile a name, or it says `From → To` at the top.
 
+## Change the route on the screen
+
+The route set in the editor is the default. On the screen:
+
+1. Tap the route at the top of the tile, or **Change**.
+2. Tap **From** or **To**, type a few letters on the keyboard, and tap the stop you want. A second after the last key
+   the planner looks it up.
+3. Or tap **Swap** for the way back.
+
+A route changed on the screen stays, also after a restart, until you tap **Default route**. It is the screen's: every
+Journeys tile on that screen shows it.
+
 ## How it works
 
 - Each row: when you leave and arrive (`08:12 → 09:24`), how long until the first one leaves (`in 7 min`) or how long
   the others take, and the lines and transfers under it (`56 · Intercity  1 transfer`). A delay of a minute or more
   shows as `+3`.
 - A tap on a row opens its steps. Longer journeys have keys at the right to go a page up and down.
+- While a route changed on the screen is shown, the screen asks Transitous itself, every two minutes while you can
+  see it.
 - Tessera asks Transitous every two minutes while a tile shows the journeys; the screen counts down on its own clock in
   between.
 - When Transitous does not answer, the tile keeps the last journeys it had and says they may be old.
@@ -51,5 +67,5 @@ The tile shows as many journeys as fit: up to three. Give the tile a name, or it
 ## Privacy
 
 Tessera (the app in Home Assistant, not the screen) asks `api.transitous.org` for the stops you search for in the
-editor, and for the journeys between the two stops you chose. Transitous sees the address of your Home Assistant and
+editor or on the screen's keyboard, and for the journeys between the two stops you chose. Transitous sees the address of your Home Assistant and
 those stops, nothing else. No key, account or personal data is sent.
