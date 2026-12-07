@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5 - 2026-12-07
+- The time picker works as a phone's time field: the time as four digits beside a key pad. Typing fills the digits from
+  the left and the cursor moves on by itself (a 7 for the hour is 07); a tap on a digit puts the cursor there, and
+  ⌫ takes it one back. Under the time −15 and +15, −30 and +30 minutes. A time today that has passed is taken as
+  tomorrow's.
+
 ## 0.4.4 - 2026-12-07
 - A tram and a metro are told apart from a train, and a ferry from a bus: each has its own icon (Material Design Icons
   tram, subway-variant, ferry) on a screen whose icons hold it. Tessera's icon set has only the bus and the train so

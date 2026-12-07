@@ -58,7 +58,8 @@ Journeys tile on that screen shows it.
 ## Planning for later
 
 Tap **Change** on the tile. Under the route is **Leave: Now**; tap it to choose **Leave** or **Arrive**, a day and
-a time. With Arrive the tile shows the journeys that get there before that time. The tile then shows
+a time. Type the time on the key pad (the cursor moves on by itself, as on a phone), or step it by a quarter or a
+half hour. With Arrive the tile shows the journeys that get there before that time. The tile then shows
 the journeys from that moment, with the day and time in blue at its top. **Now** in the picker, or **Default route**,
 goes back to leaving now; so does the time once it has passed.
 
