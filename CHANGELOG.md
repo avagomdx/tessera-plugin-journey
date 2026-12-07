@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3 - 2026-12-07
+- Three journeys on a 2x2 tile of a 4-inch screen: when fewer than three fit, the tile turns compact (less air between
+  and inside the journeys, chips just as high as their icon; the times keep their size). Larger tiles keep the roomy
+  look.
+
 ## 0.3.2 - 2026-12-07
 - One journey per ask: the planner always sends every stop on the way, so the smallest ask keeps the answer far
   under the 64 KB Tessera takes (a journey of 15 stops is about 20 KB). The journeys after it come one ask at a time,

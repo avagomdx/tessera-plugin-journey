@@ -2,7 +2,7 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.3.2
+version: 0.3.3
 # 0.27: nine fields per leg (eight before).
 api: "0.27"
 icon: train
