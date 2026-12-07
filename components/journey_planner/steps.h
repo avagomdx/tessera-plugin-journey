@@ -17,6 +17,7 @@ namespace esphome::journey_planner {
 
 struct Leg {
   std::string mode, line, head, from, track, to, end_track;
+  std::string from_kind, to_kind;  // what kind of stop each end is, as the planner says (BUS, RAIL, TRAM, ...)
   uint32_t at = 0, plan = 0, end = 0;
   bool walk() const { return mode == "WALK"; }
 };
@@ -53,6 +54,7 @@ struct Step {
   bool quiet = false;    // a ride, a walk, a transfer or a wait: without a time
   int vehicle = -1;      // a ride or a walk: its leg's index, shown as its icon in its colour
   std::string right;     // a ride or a walk: how long it takes, at the right
+  std::string stop;      // a stop: what kind it is (BUS, RAIL, ...), for its icon; "" for a stop of no known kind
 };
 
 inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords &w) {
@@ -70,19 +72,24 @@ inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords 
     return track.empty() ? stop : stop + "  " + w.fill(rail(leg) ? w.track : w.bay, "track", track);
   };
 
+  // What kind a stop is: what the planner says, else the vehicle that leaves or arrives there.
+  auto kind_from = [](const Leg &leg) { return !leg.from_kind.empty() ? leg.from_kind : leg.walk() ? "" : leg.mode; };
+  auto kind_to = [](const Leg &leg) { return !leg.to_kind.empty() ? leg.to_kind : leg.walk() ? "" : leg.mode; };
+
   for (size_t p = 0; p < parts.size(); p++) {
     const Leg &leg = legs[parts[p]];
     const Leg *before = p ? &legs[parts[p - 1]] : nullptr;
     // Where it leaves. After another step at the same stop: only the platform, or nothing; elsewhere the stop.
     if (!before) {
-      out.push_back({leg.at, with_track(leg.from, leg.track, leg)});
+      out.push_back({leg.at, with_track(leg.from, leg.track, leg), false, -1, "", kind_from(leg)});
     } else if (leg.from == before->to) {
       if (!leg.track.empty() && leg.track != before->end_track)
-        out.push_back({leg.at, w.fill(rail(leg) ? w.depart_track : w.depart_bay, "track", leg.track)});
+        out.push_back({leg.at, w.fill(rail(leg) ? w.depart_track : w.depart_bay, "track", leg.track), false, -1, "",
+                       kind_from(leg)});
       else if (leg.at >= before->end + 60)
-        out.push_back({leg.at, leg.from});
+        out.push_back({leg.at, leg.from, false, -1, "", kind_from(leg)});
     } else {
-      out.push_back({leg.at, with_track(leg.from, leg.track, leg)});
+      out.push_back({leg.at, with_track(leg.from, leg.track, leg), false, -1, "", kind_from(leg)});
     }
     // The ride or the walk, and how long it takes.
     std::string ride = leg.walk() ? w.walk : w.name(leg);
@@ -93,7 +100,7 @@ inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords 
     }
     out.push_back({0, ride, true, static_cast<int>(parts[p]), w.duration(leg.end > leg.at ? leg.end - leg.at : 0)});
     // Where it arrives, with its platform.
-    out.push_back({leg.end, with_track(leg.to, leg.end_track, leg)});
+    out.push_back({leg.end, with_track(leg.to, leg.end_track, leg), false, -1, "", kind_to(leg)});
     // Between this step and the next: a transfer between two rides (its walk and its wait together), else a wait.
     if (p + 1 < parts.size()) {
       const Leg &next = legs[parts[p + 1]];

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3 - 2026-12-07
+- Every stop in the steps has the icon of what it is, in its colour: a train for a station, a bus for a bus stop, a
+  tram or metro for theirs (as the planner says it), a pin where it does not say. The rides and walks stand one column
+  further in, under their stop.
+
 ## 0.4.2 - 2026-12-07
 - The steps are laid out as a route planner app does: where you leave and from which platform, the ride and how long it
   takes, where you arrive and on which platform (8, 8a; a bus's stop letter at a station). Between two rides one line

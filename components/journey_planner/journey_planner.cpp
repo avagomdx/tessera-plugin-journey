@@ -25,6 +25,8 @@ std::vector<Leg> legs_of(JsonArrayConst items) {
     leg.track = item["track"] | "";
     leg.to = item["to"] | "";
     leg.end_track = item["end_track"] | "";
+    leg.from_kind = item["from_kind"] | "";
+    leg.to_kind = item["to_kind"] | "";
     leg.at = item["at"] | 0u;
     leg.plan = item["plan"] | 0u;
     leg.end = item["end"] | 0u;
@@ -82,7 +84,7 @@ static std::string duration_text(const tessera::Plugin *plugin, uint32_t seconds
 
 // Icons of Tessera's set.
 static constexpr uint32_t ICON_BUS = 0xF00E7, ICON_TRAIN = 0xF052C, ICON_ARROW = 0xF0054, ICON_CLOCK = 0xF0150,
-                          ICON_NEXT = 0xF0142, ICON_WALK = 0xF0583, ICON_RUN = 0xF070E;
+                          ICON_NEXT = 0xF0142, ICON_WALK = 0xF0583, ICON_RUN = 0xF070E, ICON_STOP = 0xF034E;
 
 // The kinds of vehicle the tile tells apart, each with its icon and colour: a bus in amber, a train in blue, a tram or
 // metro in purple, a ferry in a softer blue, and a walk in green. The colours are the same in light and dark.
@@ -878,6 +880,7 @@ class TripCard : public tessera::Card {
     bool quiet;        // a ride, a walk or a wait: without a time
     int vehicle = -1;  // a ride or a walk: its kind (Vehicle), shown as its icon in its colour
     std::string right;  // a ride or a walk: how long it takes, at the right
+    std::string stop;   // a stop: what kind it is (BUS, RAIL, ...); "" for one of no known kind
   };
   struct Line {
     lv_obj_t *time{}, *text{}, *icon{}, *right{};
@@ -923,7 +926,7 @@ class TripCard : public tessera::Card {
       };
       for (const ::esphome::journey_planner::Step &st : steps_of(found->legs, w)) {
         const int kind = st.vehicle >= 0 ? static_cast<int>(vehicle_of(found->legs[st.vehicle].mode)) : -1;
-        steps_.push_back({st.at, st.text, st.quiet, kind, st.right});
+        steps_.push_back({st.at, st.text, st.quiet, kind, st.right, st.stop});
       }
     }
     page_ = std::min(page_, pages() - 1);
@@ -947,11 +950,21 @@ class TripCard : public tessera::Card {
       const Step &s = steps_[n];
       ui::set_text(l.time, s.at ? clock_of(s.at) : "");
       ui::set_color(l.time, theme::INK);
-      // A ride: the icon of its vehicle in its colour, the line beside it.
-      const bool ride = s.vehicle >= 0;
-      ui::set_text(l.icon, ride && icons_ ? ui::icon(icon_of(static_cast<Vehicle>(s.vehicle))) : "");
-      if (ride) ui::set_color(l.icon, mark_of(static_cast<Vehicle>(s.vehicle)));
-      const int indent = ride && icons_ ? icon_w_ : (s.quiet ? icon_w_ : 0);
+      // Two columns of icons, as a route planner app has them. A stop: the icon of what it is (a train for a station,
+      // a bus for a bus stop) in its colour, a pin where the planner does not say, and its name beside it. A ride or a
+      // walk one column further in: the icon of its vehicle, the line beside it; a transfer or a wait beside that.
+      const bool ride = s.vehicle >= 0, stop = !s.quiet && s.at;
+      std::string icon;
+      if (icons_ && ride) {
+        icon = ui::icon(icon_of(static_cast<Vehicle>(s.vehicle)));
+        ui::set_color(l.icon, mark_of(static_cast<Vehicle>(s.vehicle)));
+      } else if (icons_ && stop) {
+        icon = ui::icon(s.stop.empty() ? ICON_STOP : icon_of(vehicle_of(s.stop)));
+        ui::set_color(l.icon, s.stop.empty() ? theme::MUTED : mark_of(vehicle_of(s.stop)));
+      }
+      ui::set_text(l.icon, icon);
+      lv_obj_set_x(l.icon, text_x_ + (ride ? icon_w_ : 0));
+      const int indent = !icons_ ? (s.quiet ? icon_w_ : 0) : stop ? icon_w_ : 2 * icon_w_;
       // How long the ride or walk takes, at the right; the words beside it end before it.
       ui::set_text(l.right, s.right);
       ui::set_color(l.right, theme::MUTED);

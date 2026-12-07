@@ -54,6 +54,8 @@ int main(int argc, char **argv) {
       leg.track = l["from"]["track"] | "";
       leg.to = l["to"]["name"] | "";
       leg.end_track = l["to"]["track"] | "";
+      leg.from_kind = l["from"]["modes"][0] | "";
+      leg.to_kind = l["to"]["modes"][0] | "";
       leg.at = epoch_of(l["startTime"]);
       leg.end = epoch_of(l["endTime"]);
       legs.push_back(leg);
@@ -63,7 +65,8 @@ int main(int argc, char **argv) {
       if (!transfer_walk(legs, i)) printf(" [%s]", legs[i].walk() ? "walk" : legs[i].line.c_str());
     printf("\n");
     for (const Step &s : steps_of(legs, w))
-      printf("%6s  %s%s%s\n", s.at ? w.clock(s.at).c_str() : "", s.quiet ? "    " : "", s.text.c_str(),
+      printf("%6s %-14s %s%s%s\n", s.at ? w.clock(s.at).c_str() : "", s.stop.empty() ? "" : ("[" + s.stop + "]").c_str(),
+             s.quiet ? "    " : "", s.text.c_str(),
              s.right.empty() ? "" : ("   [" + s.right + "]").c_str());
   }
 }

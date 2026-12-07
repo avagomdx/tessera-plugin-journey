@@ -2,8 +2,8 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.4.2
-# 0.27: ten fields per leg (eight before 0.27).
+version: 0.4.3
+# 0.27: twelve fields per leg (eight before 0.27).
 api: "0.27"
 icon: train
 maintainer: avagomdx
@@ -70,6 +70,8 @@ fetch:
         track: from.track
         to: to.name
         end_track: to.track
+        from_kind: "from.modes[0]"
+        to_kind: "to.modes[0]"
         at: { path: startTime, as: epoch }
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
@@ -89,6 +91,8 @@ fetch:
         track: from.track
         to: to.name
         end_track: to.track
+        from_kind: "from.modes[0]"
+        to_kind: "to.modes[0]"
         at: { path: startTime, as: epoch }
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
@@ -120,6 +124,8 @@ fetch:
         track: from.track
         to: to.name
         end_track: to.track
+        from_kind: "from.modes[0]"
+        to_kind: "to.modes[0]"
         at: { path: startTime, as: epoch }
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
@@ -140,6 +146,8 @@ fetch:
         track: from.track
         to: to.name
         end_track: to.track
+        from_kind: "from.modes[0]"
+        to_kind: "to.modes[0]"
         at: { path: startTime, as: epoch }
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
