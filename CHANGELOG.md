@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 - 2026-12-07
+- On the route card the keys light up a shade when tapped (the keyboard, the swap key, the time picker's keys,
+  Now and Done), as on a phone, and go back a moment later.
+
 ## 0.4.0 - 2026-12-07
 - Plan for later: "Leave" on the route card opens a picker: Leave or Arrive at the top (two halves of one pill), the
   day (back and forward, up to two weeks), the time (an hour or a quarter back and on), "Now" and "Done". With Arrive

@@ -238,6 +238,11 @@ void JourneyPlanner::ask_trips() {
 
 void JourneyPlanner::on_interval(uint32_t now_ms) {
   if (!loaded_) load();
+  if (lit_ && now_ms - lit_ms_ >= 150) {
+    Lit *what = lit_;
+    lit_ = nullptr;
+    what->unlight();
+  }
   // A chosen time that has passed: from now on again.
   const uint32_t now = tessera::epoch();
   if (when_ && now && now > when_ + 60) {
@@ -915,9 +920,15 @@ class TripCard : public tessera::Card {
 static constexpr uint32_t ICON_FROM = 0xF07D9, ICON_TO = 0xF034E, ICON_UP = 0xF005D, ICON_DOWN = 0xF0045,
                           ICON_LEFT = 0xF0141, ICON_PLUS = 0xF0415, ICON_MINUS = 0xF0374;
 
-class RouteCard : public tessera::Card {
+class RouteCard : public tessera::Card, public Lit {
  public:
   explicit RouteCard(JourneyPlanner *plugin) : plugin_(plugin) {}
+  ~RouteCard() override { plugin_->forget(this); }
+
+  void unlight() override {
+    if (lit_block_) ui::set_fill(lit_block_, Tone::NORMAL, lit_fill_);
+    lit_block_ = nullptr;
+  }
 
   void open(const tessera::CardContext &c) override {
     tile_ = c.tile;
@@ -974,7 +985,22 @@ class RouteCard : public tessera::Card {
   struct Key {
     int x = 0, y = 0, w = 0, h = 0;
     char ch = 0;
+    lv_obj_t *block = nullptr;
+    theme::Role fill = theme::RAISED;
   };
+
+  // A tapped key, a shade lighter until the plugin's next interval.
+  void light(lv_obj_t *block, theme::Role fill) {
+    if (!block) return;
+    unlight();
+    const theme::Role lit = fill == theme::ACCENT ? theme::ACCENT_PRESSED
+                            : fill == theme::TRACK ? theme::ACCENT_TINT
+                                                   : theme::SETTING_KEY_PRESSED;
+    ui::set_fill(block, Tone::NORMAL, lit);
+    lit_block_ = block;
+    lit_fill_ = fill;
+    plugin_->lit(this, millis());
+  }
   // A block and the role it is filled with, filled again when the look changes.
   struct Panel {
     lv_obj_t *block;
@@ -1025,7 +1051,7 @@ class RouteCard : public tessera::Card {
     swap_d_ = std::max(ui::mm(9), ih + ui::px(18));
     swap_x_ = w_ - pad_ - swap_d_;
     const int swap_y = (route_h_ - swap_d_) / 2;
-    panel(overview_, swap_x_, swap_y, swap_d_, swap_d_, theme::TRACK, LV_RADIUS_CIRCLE);
+    swap_block_ = panel(overview_, swap_x_, swap_y, swap_d_, swap_d_, theme::TRACK, LV_RADIUS_CIRCLE);
     swap_icon_ = text_at(overview_, icons_ ? Font::ICON_SMALL : Font::TITLE, theme::ACCENT, swap_x_,
                          swap_y + (swap_d_ - ui::line_height(icons_ ? Font::ICON_SMALL : Font::TITLE)) / 2, swap_d_,
                          LV_TEXT_ALIGN_CENTER);
@@ -1069,7 +1095,10 @@ class RouteCard : public tessera::Card {
 
   void tap_route(int x, int y) {
     if (y < route_h_) {
-      if (x >= swap_x_ - ui::px(6)) swap();
+      if (x >= swap_x_ - ui::px(6)) {
+        light(swap_block_, theme::TRACK);
+        swap();
+      }
       else start_search(y < row_h_);
     } else if (y >= when_y_ && y < when_y_ + row_h_) {
       open_picker();
@@ -1113,13 +1142,14 @@ class RouteCard : public tessera::Card {
         Key k{left + i * (kw + g), top + r * (kh + g), kw, kh, ROWS[r][i]};
         std::string face = k.ch == '<' ? plugin_->text("key_back") : std::string(1, k.ch);
         if (k.ch == '<' && !ui::covers(face, Font::BODY_LARGE)) face = "<";  // a font without the sign
-        make_key(search_, k.x, k.y, k.w, k.h, face, theme::RAISED, theme::INK, &label);
+        k.block = make_key(search_, k.x, k.y, k.w, k.h, face, theme::RAISED, theme::INK, &label);
         keys_.push_back(k);
       }
     }
     const int sw = 6 * kw + 5 * g;
     Key space{(w_ - sw) / 2, top + 3 * (kh + g), sw, kh, ' '};
-    make_key(search_, space.x, space.y, space.w, space.h, plugin_->text("space"), theme::RAISED, theme::INK, &label);
+    space.block =
+        make_key(search_, space.x, space.y, space.w, space.h, plugin_->text("space"), theme::RAISED, theme::INK, &label);
     keys_.push_back(space);
   }
 
@@ -1143,6 +1173,7 @@ class RouteCard : public tessera::Card {
     }
     for (const Key &k : keys_) {
       if (x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h) {
+        light(k.block, k.fill);
         if (k.ch == '<') {
           if (!typed_.empty()) typed_.pop_back();
         } else if (typed_.size() < 30) {
@@ -1212,7 +1243,7 @@ class RouteCard : public tessera::Card {
     const int xs[4] = {0, kw + g, w_ - 2 * kw - g, w_ - kw};
     for (int i = 0; i < 4; i++) {
       picks_[HOUR_BACK + i] = {xs[i], ky, kw, key_h_};
-      make_key(picker_, xs[i], ky, kw, key_h_, faces[i], theme::RAISED, theme::INK, &label);
+      picks_[HOUR_BACK + i].block = make_key(picker_, xs[i], ky, kw, key_h_, faces[i], theme::RAISED, theme::INK, &label);
       step_labels_[i] = label;
     }
     time_label_ = text_at(picker_, time_font_, theme::INK, 2 * kw + g, ty + (th - ui::line_height(time_font_)) / 2,
@@ -1224,9 +1255,12 @@ class RouteCard : public tessera::Card {
     const int half = (w_ - g) / 2;
     picks_[NOW] = {0, by, half, key_h_};
     picks_[DONE] = {half + g, by, w_ - half - g, key_h_};
-    make_key(picker_, 0, by, half, key_h_, plugin_->text("now_word"), theme::TRACK, theme::INK, &now_label_);
-    make_key(picker_, half + g, by, w_ - half - g, key_h_, plugin_->text("done"), theme::ACCENT, theme::ON_ACCENT,
-             &done_label_);
+    picks_[NOW].block = make_key(picker_, 0, by, half, key_h_, plugin_->text("now_word"), theme::TRACK, theme::INK,
+                                 &now_label_);
+    picks_[NOW].fill = theme::TRACK;
+    picks_[DONE].block = make_key(picker_, half + g, by, w_ - half - g, key_h_, plugin_->text("done"), theme::ACCENT,
+                                  theme::ON_ACCENT, &done_label_);
+    picks_[DONE].fill = theme::ACCENT;
   }
 
   // The first quarter of an hour from now, at least five minutes away.
@@ -1245,6 +1279,7 @@ class RouteCard : public tessera::Card {
     for (int i = 0; i < PICKS; i++)
       if (x >= picks_[i].x && x < picks_[i].x + picks_[i].w && y >= picks_[i].y && y < picks_[i].y + picks_[i].h) hit = i;
     if (hit < 0) return;
+    light(picks_[hit].block, picks_[hit].fill);
     if (hit == DEPART || hit == ARRIVE) {
       pick_arrive_ = hit == ARRIVE;
       return;
@@ -1362,6 +1397,8 @@ class RouteCard : public tessera::Card {
       *reset_label_{}, *note_{}, *typed_label_{}, *day_back_{}, *day_on_{}, *day_label_{}, *time_label_{},
       *now_label_{}, *done_label_{}, *seg_fill_{}, *depart_label_{}, *arrive_label_{};
   lv_obj_t *step_labels_[4] = {};
+  lv_obj_t *swap_block_{}, *lit_block_{};
+  theme::Role lit_fill_ = theme::RAISED;
   lv_obj_t *results_[MAX_RESULTS] = {};
 };
 

@@ -36,8 +36,22 @@ std::vector<Leg> legs_of(JsonArrayConst items);
 // one is the screen's, for every Journeys tile on it, kept in the text entity "Journey route" of plugin.yaml so it
 // stays after a restart, until "Default route" on the screen. Its journeys the plugin asks for itself (the fetch
 // "trips_for"), as the editor's route's come to the tile as its data.
+// Something with a key that lit up when it was tapped, to go back a moment later.
+struct Lit {
+  virtual ~Lit() = default;
+  virtual void unlight() = 0;
+};
+
 class JourneyPlanner : public Component, public tessera::Plugin {
  public:
+  // A key lights up when it is tapped, as on a phone, and goes back at the next interval (a quarter of a second on).
+  void lit(Lit *what, uint32_t now_ms) {
+    lit_ = what;
+    lit_ms_ = now_ms;
+  }
+  void forget(Lit *what) {
+    if (lit_ == what) lit_ = nullptr;
+  }
   static constexpr int MAX_TILES = 64;
 
   void setup() override;
@@ -105,6 +119,8 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   void ask_trips();
 
   text::Text *route_{};
+  Lit *lit_ = nullptr;
+  uint32_t lit_ms_ = 0;
   Route screen_;
   uint32_t when_ = 0;
   bool arrive_ = false;
