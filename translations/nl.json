@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "name": "Nederlands"
+  },
+  "screen": {
+    "tile_name": "Reizen",
+    "choose": "Kies waarvandaan en waarheen",
+    "waiting": "Wachten op de planner",
+    "failed": "De planner antwoordt niet",
+    "none": "Geen reizen gevonden",
+    "old": "Deze tijden kunnen oud zijn",
+    "now": "nu",
+    "in_minutes": "over {n} min",
+    "minutes": "{n} min",
+    "transfers": "1 overstap | {n} overstappen",
+    "late": "+{n}",
+    "bus": "Bus",
+    "ferry": "Veerboot",
+    "tram": "Tram",
+    "metro": "Metro",
+    "train": "Trein",
+    "track": "spoor {track}",
+    "change": "Overstappen: {n} min",
+    "gone": "Deze reis is al vertrokken"
+  },
+  "app": {
+    "name": "Journey planner",
+    "summary": "Je volgende reizen met het openbaar vervoer van de ene halte naar de andere, met de stappen van elke reis onder een tik.",
+    "tile_name": "Reizen",
+    "tile_example": "08:12 → 09:24 · Bus 56 · Intercity",
+    "card_name": "Stappen van een reis",
+    "from": "Van",
+    "from_hint": "Typ een halte of station en kies hem uit de lijst, bijvoorbeeld Doorn, De Wijngaard.",
+    "to": "Naar",
+    "to_hint": "De halte of het station waar je heen gaat. Voor een adres: kies de halte die er het dichtst bij ligt.",
+    "walk": "Lopen naar de halte",
+    "walk_hint": "Minuten naar de eerste halte: reizen die je niet meer haalt worden weggelaten.",
+    "late": "Vertraging tonen",
+    "late_hint": "Een reis waarvan het eerste voertuig een minuut of meer later vertrekt, krijgt +2 erbij."
+  }
+}

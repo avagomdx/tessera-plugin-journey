@@ -1,0 +1,46 @@
+# Journey planner
+
+Your next journeys by public transport from one stop to another, on a Tessera screen: when each leaves and arrives,
+the lines and the transfers. A tap on a journey shows its steps: every bus and train, from where (and which platform),
+where it heads, and how long you have to change.
+
+The journeys come from [Transitous](https://transitous.org), a free and open route planner with the timetables (and,
+where the operators share them, the live times) of the Netherlands and many other countries. It needs no account and
+no key.
+
+## Set up
+
+1. In the Tessera app: **Plugins → Add with a link**, and paste the link of this repository.
+2. Add **Journey planner** to your screen. Tessera builds the screen's firmware again (a few minutes).
+3. In **Layout**, add a **Journeys** tile.
+4. Under **From**, type the stop or station you leave from (for example `Doorn De Wijngaard`) and pick it from the
+   list. Do the same under **To** (for example `Arnhem Museum Arnhem`, the stop nearest to ArtEZ in Arnhem).
+5. Optional: **Walk to the stop** (minutes), so journeys you can no longer make are left out, and **Show delays**.
+6. **Save & send**.
+
+The tile shows as many journeys as fit: up to three. Give the tile a name, or it says `From → To` at the top.
+
+## How it works
+
+- Each row: when you leave and arrive (`08:12 → 09:24`), how long until the first one leaves (`in 7 min`) or how long
+  the others take, and the lines and transfers under it (`56 · Intercity  1 transfer`). A delay of a minute or more
+  shows as `+3`.
+- A tap on a row opens its steps. Longer journeys have keys at the right to go a page up and down.
+- Tessera asks Transitous every two minutes while a tile shows the journeys; the screen counts down on its own clock in
+  between.
+- When Transitous does not answer, the tile keeps the last journeys it had and says they may be old.
+
+## Good to know
+
+- **From** and **To** are stops or stations. For an address, pick the stop nearest to it; the walk at the end is not
+  in the times.
+- The steps leave out the walks; the time to change between two vehicles is shown instead.
+- Transitous is run by volunteers. Sometimes a train is known only from its live data and has no name: the plugin then
+  calls it "Train".
+- The editor shows a sketch of the tile (the first line and when it leaves); the screen draws the real one.
+
+## Privacy
+
+Tessera (the app in Home Assistant, not the screen) asks `api.transitous.org` for the stops you search for in the
+editor, and for the journeys between the two stops you chose. Transitous sees the address of your Home Assistant and
+those stops, nothing else. No key, account or personal data is sent.

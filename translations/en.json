@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "name": "English"
+  },
+  "screen": {
+    "tile_name": "Journeys",
+    "choose": "Choose where from and where to",
+    "waiting": "Waiting for the planner",
+    "failed": "The planner does not answer",
+    "none": "No journeys found",
+    "old": "These times may be old",
+    "now": "now",
+    "in_minutes": "in {n} min",
+    "minutes": "{n} min",
+    "transfers": "1 transfer | {n} transfers",
+    "late": "+{n}",
+    "bus": "Bus",
+    "ferry": "Ferry",
+    "tram": "Tram",
+    "metro": "Metro",
+    "train": "Train",
+    "track": "platform {track}",
+    "change": "Change: {n} min",
+    "gone": "This journey has left"
+  },
+  "app": {
+    "name": "Journey planner",
+    "summary": "Your next journeys by public transport from one stop to another, with the steps of each journey a tap away.",
+    "tile_name": "Journeys",
+    "tile_example": "08:12 → 09:24 · Bus 56 · Intercity",
+    "card_name": "Steps of a journey",
+    "from": "From",
+    "from_hint": "Type a stop or station and pick it from the list, for example Doorn, De Wijngaard.",
+    "to": "To",
+    "to_hint": "The stop or station you travel to. For an address, pick the stop nearest to it.",
+    "walk": "Walk to the stop",
+    "walk_hint": "Minutes to the first stop: journeys you can no longer make are left out.",
+    "late": "Show delays",
+    "late_hint": "A journey whose first vehicle runs a minute or more late gets +2 beside it."
+  }
+}
