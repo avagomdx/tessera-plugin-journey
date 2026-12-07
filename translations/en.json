@@ -20,7 +20,6 @@
     "metro": "Metro",
     "train": "Train",
     "track": "platform {track}",
-    "change": "Change: {n} min",
     "gone": "This journey has left",
     "change_route": "Change",
     "route_title": "Route",
@@ -38,7 +37,9 @@
     "search_failed": "The planner does not answer",
     "none_found": "No stop found",
     "duration": "{h}h {m}m",
-    "too_large": "This journey is too long for the planner's answer"
+    "too_large": "This journey is too long for the planner's answer",
+    "walking": "Walk",
+    "wait": "Wait {t}"
   },
   "app": {
     "name": "Journey planner",

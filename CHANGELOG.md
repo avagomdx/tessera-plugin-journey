@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 - 2026-12-07
+- Walks are shown, like a ride, with a walking figure in green: on the tile as a chip with its minutes, and in the
+  steps with where to and how long. A journey that starts at another stop than From now shows the walk to it.
+- The badge always says how many minutes until you leave, also past an hour (the clock time is already at the left).
+- The steps are larger, say how long each ride and walk takes at the right, and "Wait 16 min" between two legs instead
+  of "Change: 16 min". A stop where one leg ends and the next starts at once is said once.
+- A ferry is now a softer blue; green is the walk's.
+
 ## 0.3.5 - 2026-12-07
 - The journeys fill the tile to its foot: the room left under the last one is shared out between them, with the line
   halfway between two journeys.

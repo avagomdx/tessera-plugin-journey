@@ -2,7 +2,7 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.3.5
+version: 0.4.0
 # 0.27: nine fields per leg (eight before).
 api: "0.27"
 icon: train
@@ -52,8 +52,8 @@ fetch:
       items: "$[*]"
       value: id
       label: name
-  # The next journey between the two stops, every two minutes while a tile shows it. One journey at a time, without the
-  # walks (the screen knows a transfer from the times) and without the lines on a map, keeps the answer as small as the
+  # The next journey between the two stops, every two minutes while a tile shows it. One journey at a time, with its walks
+  # (to the first stop, between two stops, to where you go) and without the lines on a map, keeps the answer as small as the
   # planner makes it: it always sends every stop on the way (about 0.65 KB each), so a journey of 15 stops is about
   # 20 KB, far under the 64 KB Tessera takes. Each leg is an item; the screen puts the legs of one journey together
   # again. The journeys after it come from "trips_later", one ask at a time.
@@ -72,7 +72,6 @@ fetch:
         at: { path: startTime, as: epoch }
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
-      skip: { mode: [WALK] }
       limit: 12
   # The same as "trips", for the route chosen on the screen: the screen asks it itself, with the two stops.
   - id: trips_for
@@ -91,7 +90,6 @@ fetch:
         at: { path: startTime, as: epoch }
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
-      skip: { mode: [WALK] }
       limit: 12
   # Stops whose name matches what was typed on the screen's keyboard.
   - id: stop_search
@@ -122,5 +120,4 @@ fetch:
         at: { path: startTime, as: epoch }
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
-      skip: { mode: [WALK] }
       limit: 12

@@ -20,7 +20,6 @@
     "metro": "Metro",
     "train": "Trein",
     "track": "spoor {track}",
-    "change": "Overstappen: {n} min",
     "gone": "Deze reis is al vertrokken",
     "change_route": "Wijzig",
     "route_title": "Route",
@@ -38,7 +37,9 @@
     "search_failed": "De planner antwoordt niet",
     "none_found": "Geen halte gevonden",
     "duration": "{h}u {m}m",
-    "too_large": "Deze reis is te lang voor het antwoord van de planner"
+    "too_large": "Deze reis is te lang voor het antwoord van de planner",
+    "walking": "Lopen",
+    "wait": "Wacht {t}"
   },
   "app": {
     "name": "Journey planner",
