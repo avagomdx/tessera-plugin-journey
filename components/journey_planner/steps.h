@@ -1,0 +1,111 @@
+#pragma once
+// The steps of one journey as the trip card lists them, and which walks the tile shows, free of LVGL and of the
+// screen, so tests/test_steps.cpp can run them on the computer with a planner's real answer.
+//
+// As a route planner app lays a journey out: per ride where it leaves (and from which platform), the line and where it
+// heads with how long it rides, and where it arrives (and on which platform). Between two rides one line "Transfer
+// 6 min": a short walk between them (to another platform, from the bus station to the trains) is part of the transfer,
+// not a walk of its own. A real walk (to the first stop, from the last, or a longer one between two stops) is a step
+// like a ride, with its minutes. A stop where one step ends and the next starts is said once: the next step's line
+// then only says its platform, or is left out when it has none.
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace esphome::journey_planner {
+
+struct Leg {
+  std::string mode, line, head, from, track, to, end_track;
+  uint32_t at = 0, plan = 0, end = 0;
+  bool walk() const { return mode == "WALK"; }
+};
+
+// A walk of at most this long between two rides is part of the transfer.
+static constexpr uint32_t TRANSFER_WALK_S = 8 * 60;
+
+// Whether leg `i` of a journey is a walk that belongs to a transfer: between two rides, and short.
+inline bool transfer_walk(const std::vector<Leg> &legs, size_t i) {
+  if (i == 0 || i + 1 >= legs.size() || !legs[i].walk()) return false;
+  if (legs[i - 1].walk() || legs[i + 1].walk()) return false;
+  return legs[i].end <= legs[i].at + TRANSFER_WALK_S;
+}
+
+// The words and formats the steps need, from the plugin (its translations, the screen's clock).
+struct StepWords {
+  std::string walk;          // "Walk"
+  std::string track;         // "platform {track}" (a train's)
+  std::string bay;           // "stop {track}" (a bus's or a tram's letter or number at a station)
+  std::string depart_track;  // "Departs from platform {track}"
+  std::string depart_bay;    // "Departs from stop {track}"
+  std::string transfer;      // "Transfer {t}"
+  std::string wait;          // "Wait {t}"
+  std::string arrow;         // " - "
+  std::function<std::string(uint32_t)> clock;               // a time of day
+  std::function<std::string(uint32_t)> duration;            // seconds as "6 min" or "1h 05m"
+  std::function<std::string(const Leg &)> name;             // a ride's line
+  std::function<std::string(const std::string &, const char *, const std::string &)> fill;  // "{name}" in a text
+};
+
+struct Step {
+  uint32_t at = 0;       // a time at the left; 0 for none
+  std::string text;
+  bool quiet = false;    // a ride, a walk, a transfer or a wait: without a time
+  int vehicle = -1;      // a ride or a walk: its leg's index, shown as its icon in its colour
+  std::string right;     // a ride or a walk: how long it takes, at the right
+};
+
+inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords &w) {
+  std::vector<Step> out;
+  // The steps: every leg but the walks of a transfer.
+  std::vector<size_t> parts;
+  for (size_t i = 0; i < legs.size(); i++)
+    if (!transfer_walk(legs, i)) parts.push_back(i);
+
+  // A train's platform is a platform; a bus's at a station is a stop of its own (a letter, a number).
+  auto rail = [](const Leg &leg) {
+    return leg.mode.find("RAIL") != std::string::npos || leg.mode == "SUBWAY" || leg.mode == "METRO";
+  };
+  auto with_track = [&](const std::string &stop, const std::string &track, const Leg &leg) {
+    return track.empty() ? stop : stop + "  " + w.fill(rail(leg) ? w.track : w.bay, "track", track);
+  };
+
+  for (size_t p = 0; p < parts.size(); p++) {
+    const Leg &leg = legs[parts[p]];
+    const Leg *before = p ? &legs[parts[p - 1]] : nullptr;
+    // Where it leaves. After another step at the same stop: only the platform, or nothing; elsewhere the stop.
+    if (!before) {
+      out.push_back({leg.at, with_track(leg.from, leg.track, leg)});
+    } else if (leg.from == before->to) {
+      if (!leg.track.empty() && leg.track != before->end_track)
+        out.push_back({leg.at, w.fill(rail(leg) ? w.depart_track : w.depart_bay, "track", leg.track)});
+      else if (leg.at >= before->end + 60)
+        out.push_back({leg.at, leg.from});
+    } else {
+      out.push_back({leg.at, with_track(leg.from, leg.track, leg)});
+    }
+    // The ride or the walk, and how long it takes.
+    std::string ride = leg.walk() ? w.walk : w.name(leg);
+    if (leg.walk()) {
+      if (!leg.to.empty()) ride += w.arrow + leg.to;
+    } else if (!leg.head.empty()) {
+      ride += w.arrow + leg.head;
+    }
+    out.push_back({0, ride, true, static_cast<int>(parts[p]), w.duration(leg.end > leg.at ? leg.end - leg.at : 0)});
+    // Where it arrives, with its platform.
+    out.push_back({leg.end, with_track(leg.to, leg.end_track, leg)});
+    // Between this step and the next: a transfer between two rides (its walk and its wait together), else a wait.
+    if (p + 1 < parts.size()) {
+      const Leg &next = legs[parts[p + 1]];
+      const uint32_t gap = next.at > leg.end ? next.at - leg.end : 0;
+      const bool rides = !leg.walk() && !next.walk();
+      if (rides && (gap >= 60 || parts[p + 1] != parts[p] + 1))
+        out.push_back({0, w.fill(w.transfer, "t", w.duration(gap)), true});
+      else if (gap >= 60)
+        out.push_back({0, w.fill(w.wait, "t", w.duration(gap)), true});
+    }
+  }
+  return out;
+}
+
+}  // namespace esphome::journey_planner

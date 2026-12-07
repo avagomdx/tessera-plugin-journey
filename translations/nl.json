@@ -46,7 +46,11 @@
     "hour_key": "1u",
     "done": "Klaar",
     "arrive_word": "Aankomst",
-    "arrive_head": "Aankomst {when}"
+    "arrive_head": "Aankomst {when}",
+    "bay": "halte {track}",
+    "depart_track": "Vertrekt van spoor {track}",
+    "depart_bay": "Vertrekt van halte {track}",
+    "transfer": "Overstappen {t}"
   },
   "app": {
     "name": "Journey planner",

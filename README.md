@@ -66,8 +66,8 @@ goes back to leaving now; so does the time once it has passed.
 
 - **From** and **To** are stops or stations. For an address, pick the stop nearest to it; the walk at the end is not
   in the times.
-- Walks are shown like a ride, in green: to the first stop when the planner starts from another one, between two
-  stops, and how long each takes. Walks of less than a minute are left out.
+- Walks are shown like a ride, in green: to the first stop when the planner starts from another one, or from the last.
+  A short walk between two rides (to another platform, from the bus station to the trains) is part of the transfer.
 - Tessera takes answers of at most 64 KB, and the planner always sends every stop on the way. So the plugin asks for one
   journey at a time (a journey of 15 stops is about 20 KB). Only a journey of some 90 stops or more is too large; the
   tile then says so.

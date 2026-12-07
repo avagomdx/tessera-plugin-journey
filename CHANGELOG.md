@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.2 - 2026-12-07
+- The steps are laid out as a route planner app does: where you leave and from which platform, the ride and how long it
+  takes, where you arrive and on which platform (8, 8a; a bus's stop letter at a station). Between two rides one line
+  "Transfer 6 min": a short walk to another platform or from the bus station to the trains is part of it. A stop is
+  said once: the next line then only says the platform it leaves from.
+- On the tile a walk is its icon alone, and the walks of a transfer are left out.
+- The badge with the minutes until you leave only shows within the hour.
+- Times without a leading zero: 7:05, not 07:05.
+- With a time to arrive: the journeys that arrive closest before it, and one that arrives at most ten minutes after
+  it; with none that close, only journeys that arrive in time.
+
 ## 0.4.1 - 2026-12-07
 - On the route card the keys light up a shade when tapped (the keyboard, the swap key, the time picker's keys,
   Now and Done), as on a phone, and go back a moment later.

@@ -46,7 +46,11 @@
     "hour_key": "1h",
     "done": "Done",
     "arrive_word": "Arrive",
-    "arrive_head": "Arrive {when}"
+    "arrive_head": "Arrive {when}",
+    "bay": "stop {track}",
+    "depart_track": "Departs from platform {track}",
+    "depart_bay": "Departs from stop {track}",
+    "transfer": "Transfer {t}"
   },
   "app": {
     "name": "Journey planner",

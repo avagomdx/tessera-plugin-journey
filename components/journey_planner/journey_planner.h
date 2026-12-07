@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "steps.h"
 
 namespace esphome::journey_planner {
 
@@ -19,12 +20,9 @@ struct Route {
   bool valid() const { return !from.id.empty() && !to.id.empty(); }
 };
 
-// A leg by vehicle (the walks are left out): its mode (BUS, RAIL, ...), line, where it heads, the stop it leaves from and
-// its platform, the stop it goes to, and when it leaves (expected and planned) and arrives, in seconds since 1970.
-struct Leg {
-  std::string mode, line, head, from, track, to;
-  uint32_t at = 0, plan = 0, end = 0;
-};
+// A leg (steps.h): by vehicle or on foot, its mode (BUS, RAIL, WALK, ...), line, where it heads, the stop it leaves from
+// and its platform, the stop it goes to and its platform there, and when it leaves (expected and planned) and arrives,
+// in seconds since 1970.
 
 // The legs of a planner's answer, from the items the app maps (tessera-plugin.yaml, fetches "trips" and "trips_for").
 std::vector<Leg> legs_of(JsonArrayConst items);
@@ -104,6 +102,10 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // different answers never end up in one journey. Empty while none came.
   // With `earlier`: the journeys that arrive before `after` instead, for a time to arrive.
   const std::vector<std::vector<Leg>> &later(const Route &route, uint32_t after, bool earlier = false);
+  // For a time to arrive: the journeys that leave after `after` (the one that arrives last before the time) while they
+  // still arrive before it, and the first one after it: the planner's "arrive by" gives only those before. Asked one
+  // at a time, as `later`.
+  const std::vector<std::vector<Leg>> &just_after(const Route &route, uint32_t after);
 
   // A tile says it is on the glass, so the plugin asks for the journeys only while someone can see them.
   void seen() { seen_ms_ = millis(); }
@@ -140,6 +142,12 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::vector<std::vector<Leg>> later_legs_, later_next_;
   uint32_t later_ask_ = 0, later_ms_ = 0;
   int later_round_ = 0;
+  void ask_after(uint32_t after);
+  Route after_route_;
+  std::string after_key_;
+  std::vector<std::vector<Leg>> after_legs_, after_next_;
+  uint32_t after_ask_ = 0, after_ms_ = 0;
+  int after_round_ = 0;
   std::vector<Stop> found_;
   std::string search_wait_;
 };
