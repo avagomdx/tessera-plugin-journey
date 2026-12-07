@@ -84,29 +84,88 @@ static std::string duration_text(const tessera::Plugin *plugin, uint32_t seconds
 
 // Icons of Tessera's set.
 static constexpr uint32_t ICON_BUS = 0xF00E7, ICON_TRAIN = 0xF052C, ICON_ARROW = 0xF0054, ICON_CLOCK = 0xF0150,
-                          ICON_NEXT = 0xF0142, ICON_WALK = 0xF0583, ICON_RUN = 0xF070E, ICON_STOP = 0xF034E;
+                          ICON_NEXT = 0xF0142, ICON_WALK = 0xF0583, ICON_RUN = 0xF070E, ICON_STOP = 0xF034E,
+                          ICON_TRAM = 0xF052D, ICON_METRO = 0xF04DF, ICON_FERRY = 0xF0213;
 
-// The kinds of vehicle the tile tells apart, each with its icon and colour: a bus in amber, a train in blue, a tram or
+// The kinds of vehicle the tile tells apart, each with its icon and colour: a bus in amber, a train in blue, a tram and a
 // metro in purple, a ferry in a softer blue, and a walk in green. The colours are the same in light and dark.
-enum class Vehicle : uint8_t { BUS, RAIL, CITY, FERRY, WALK };
+enum class Vehicle : uint8_t { BUS, RAIL, TRAM, METRO, FERRY, WALK };
 
 static Vehicle vehicle_of(const std::string &mode) {
   if (mode == "WALK") return Vehicle::WALK;
   if (mode == "BUS" || mode == "COACH") return Vehicle::BUS;
-  if (mode == "TRAM" || mode == "SUBWAY" || mode == "METRO" || mode == "FUNICULAR" || mode == "CABLE_CAR")
-    return Vehicle::CITY;
+  if (mode == "TRAM" || mode == "FUNICULAR" || mode == "CABLE_CAR" || mode == "AERIAL_LIFT") return Vehicle::TRAM;
+  if (mode == "SUBWAY" || mode == "METRO") return Vehicle::METRO;
   if (mode == "FERRY") return Vehicle::FERRY;
   return Vehicle::RAIL;
 }
-// A walk: the walking figure where the screen's icons have it, else the running one (Tessera's own set).
-static uint32_t icon_of(Vehicle v) {
-  if (v == Vehicle::WALK) return ui::covers(ui::icon(ICON_WALK), Font::ICON_SMALL) ? ICON_WALK : ICON_RUN;
-  return v == Vehicle::BUS || v == Vehicle::FERRY ? ICON_BUS : ICON_TRAIN;
+
+// The icon of a kind (Material Design Icons: tram, subway-variant, ferry, walk). Tessera's set has the bus and the train;
+// a screen whose icons hold the others draws those, one whose icons do not draws a sign of a letter in its colour
+// instead (sign_of), as a stop's sign has. A walk without its own icon takes the running figure, which the set has.
+static bool has_icon(uint32_t codepoint) {
+  return ui::covers(ui::icon(codepoint), Font::ICON_SMALL);
 }
+static uint32_t icon_of(Vehicle v) {
+  switch (v) {
+    case Vehicle::WALK: return has_icon(ICON_WALK) ? ICON_WALK : ICON_RUN;
+    case Vehicle::BUS: return ICON_BUS;
+    case Vehicle::TRAM: return ICON_TRAM;
+    case Vehicle::METRO: return ICON_METRO;
+    case Vehicle::FERRY: return ICON_FERRY;
+    default: return ICON_TRAIN;
+  }
+}
+// The icon to draw for a kind, or "" when the screen has none for it: then its letter sign.
+static std::string glyph_of(Vehicle v) {
+  const uint32_t codepoint = icon_of(v);
+  return has_icon(codepoint) ? ui::icon(codepoint) : std::string();
+}
+// The letter of a kind's sign ("M" for a metro), from the translations: "" for a kind that always has its icon.
+static std::string letter_of(const tessera::Plugin *plugin, Vehicle v) {
+  switch (v) {
+    case Vehicle::TRAM: return plugin->text("tram_letter");
+    case Vehicle::METRO: return plugin->text("metro_letter");
+    case Vehicle::FERRY: return plugin->text("ferry_letter");
+    default: return "";
+  }
+}
+
+// A sign: a small square of a kind's colour with its letter in white, where a screen has no icon for the kind. It stands
+// in the icon's box (x, y the box's top left, `box` its height), as high as the box's capital letters.
+struct Sign {
+  lv_obj_t *block{}, *letter{};
+  void create(lv_obj_t *parent) {
+    block = ui::block(parent, theme::MARK_PURPLE);
+    letter = ui::label(parent, Font::BODY, theme::ON_ACCENT);
+    lv_obj_set_style_text_align(letter, LV_TEXT_ALIGN_CENTER, 0);
+    hide();
+  }
+  int side() const { return ui::line_height(Font::BODY) + ui::px(2); }
+  void show(const std::string &text, theme::Role fill, int x, int y, int box) {
+    const int a = side();
+    lv_obj_set_size(block, a, a);
+    lv_obj_set_pos(block, x, y + (box - a) / 2);
+    lv_obj_set_style_radius(block, ui::px(5), 0);
+    ui::set_fill(block, Tone::NORMAL, fill);
+    ui::set_text(letter, text);
+    ui::set_color(letter, theme::ON_ACCENT);
+    lv_obj_set_size(letter, a, ui::line_height(Font::BODY));
+    lv_obj_set_pos(letter, x, y + (box - ui::line_height(Font::BODY)) / 2);
+    lv_obj_remove_flag(block, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(letter, LV_OBJ_FLAG_HIDDEN);
+  }
+  void hide() {
+    if (!block) return;
+    lv_obj_add_flag(block, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(letter, LV_OBJ_FLAG_HIDDEN);
+  }
+};
 static theme::Role mark_of(Vehicle v) {
   switch (v) {
     case Vehicle::BUS: return theme::MARK_AMBER;
-    case Vehicle::CITY: return theme::MARK_PURPLE;
+    case Vehicle::TRAM:
+    case Vehicle::METRO: return theme::MARK_PURPLE;
     case Vehicle::FERRY: return theme::ENERGY_GRID;
     case Vehicle::WALK: return theme::MARK_GREEN;
     default: return theme::MARK_BLUE;
@@ -518,6 +577,7 @@ class JourneysTile : public tessera::Tile {
         Chip &ch = r.chips[k];
         ch.block = ui::block(c.parent, theme::RAISED);
         ch.icon = ui::label(c.parent, Font::ICON_SMALL, theme::MARK_BLUE);
+        ch.sign.create(c.parent);
         ch.text = ui::label(c.parent, Font::BODY, theme::INK);
         if (k + 1 < MAX_CHIPS) {
           r.next[k] = ui::label(c.parent, Font::ICON_SMALL, theme::SUBTLE);
@@ -623,6 +683,7 @@ class JourneysTile : public tessera::Tile {
   static constexpr int MAX_CHIPS = 3;
   struct Chip {
     lv_obj_t *block{}, *icon{}, *text{};
+    Sign sign;
   };
   struct Row {
     int y = 0;
@@ -678,6 +739,7 @@ class JourneysTile : public tessera::Tile {
     for (int k = 0; k < MAX_CHIPS; k++) {
       shown(r.chips[k].block, false);
       shown(r.chips[k].icon, false);
+      r.chips[k].sign.hide();
       shown(r.chips[k].text, false);
       if (k + 1 < MAX_CHIPS) shown(r.next[k], false);
     }
@@ -733,8 +795,10 @@ class JourneysTile : public tessera::Tile {
       const Leg &leg = *chips[k];
       Chip &ch = r.chips[k];
       const Vehicle v = vehicle_of(leg.mode);
-      const std::string icon = icons_ ? ui::icon(icon_of(v)) : "";
-      const int iw = icons_ ? ui::text_width(icon, Font::ICON_SMALL) : 0;
+      // Its icon, or the sign of its letter where the screen has no icon for it.
+      const std::string icon = icons_ ? glyph_of(v) : "";
+      const std::string letter = icons_ && icon.empty() ? letter_of(plugin_, v) : "";
+      const int iw = !icon.empty() ? ui::text_width(icon, Font::ICON_SMALL) : !letter.empty() ? ch.sign.side() : 0;
       const bool foot = leg.walk() && icons_;
       const std::string name = foot ? std::string() : name_of(plugin_, leg);
       const int room = limit - cx - 2 * pad_ - iw - ui::px(4);
@@ -747,13 +811,15 @@ class JourneysTile : public tessera::Tile {
       const int nw = foot ? 0 : std::min(ui::text_width(name, Font::BODY) + ui::px(2), room);
       const int w = foot ? pad_ + iw + pad_ : pad_ + iw + (iw ? ui::px(4) : 0) + nw + pad_;
       shown(ch.block, true);
-      shown(ch.icon, icons_);
+      shown(ch.icon, !icon.empty());
       shown(ch.text, !foot);
       lv_obj_set_size(ch.block, w, chip_h_);
       lv_obj_set_pos(ch.block, cx, y2);
       lv_obj_set_style_radius(ch.block, chip_h_ / 2, 0);
       ui::set_color(ch.icon, mark_of(v));
       place(ch.icon, icon, Font::ICON_SMALL, cx + pad_, y2 + (chip_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
+      if (!letter.empty()) ch.sign.show(letter, mark_of(v), cx + pad_, y2, chip_h_);
+      else ch.sign.hide();
       place(ch.text, name, Font::BODY, cx + pad_ + iw + (iw ? ui::px(4) : 0), y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2,
             nw);
       cx += w;
@@ -826,6 +892,7 @@ class TripCard : public tessera::Card {
       lv_obj_set_style_text_align(l.right, LV_TEXT_ALIGN_RIGHT, 0);
       lv_obj_set_pos(l.right, 0, y);
       l.icon = ui::label(c.parent, Font::ICON_SMALL, theme::MARK_BLUE);
+      l.sign.create(c.parent);
       lv_obj_set_size(l.icon, ui::line_height(Font::ICON_SMALL) + ui::px(4), ui::line_height(Font::ICON_SMALL));
       lv_obj_set_pos(l.icon, tw, i * line_h_ + (line_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
     }
@@ -884,6 +951,7 @@ class TripCard : public tessera::Card {
   };
   struct Line {
     lv_obj_t *time{}, *text{}, *icon{}, *right{};
+    Sign sign;
   };
 
   // The steps of the journey chosen on the tile, from the journeys the tile shows (its own, or the screen's route's).
@@ -933,6 +1001,9 @@ class TripCard : public tessera::Card {
     paint();
   }
 
+  // The top of line `i` of the page.
+  int page_line(int i) const { return i * line_h_; }
+
   int pages() const { return std::max(1, static_cast<int>((steps_.size() + count_ - 1) / count_)); }
 
   void paint() {
@@ -944,6 +1015,7 @@ class TripCard : public tessera::Card {
         ui::set_text(l.time, "");
         ui::set_text(l.text, "");
         ui::set_text(l.icon, "");
+        l.sign.hide();
         ui::set_text(l.right, "");
         continue;
       }
@@ -954,16 +1026,24 @@ class TripCard : public tessera::Card {
       // a bus for a bus stop) in its colour, a pin where the planner does not say, and its name beside it. A ride or a
       // walk one column further in: the icon of its vehicle, the line beside it; a transfer or a wait beside that.
       const bool ride = s.vehicle >= 0, stop = !s.quiet && s.at;
-      std::string icon;
-      if (icons_ && ride) {
-        icon = ui::icon(icon_of(static_cast<Vehicle>(s.vehicle)));
-        ui::set_color(l.icon, mark_of(static_cast<Vehicle>(s.vehicle)));
-      } else if (icons_ && stop) {
-        icon = ui::icon(s.stop.empty() ? ICON_STOP : icon_of(vehicle_of(s.stop)));
-        ui::set_color(l.icon, s.stop.empty() ? theme::MUTED : mark_of(vehicle_of(s.stop)));
+      std::string icon, letter;
+      theme::Role colour = theme::MUTED;
+      if (icons_ && (ride || stop)) {
+        if (stop && s.stop.empty()) {
+          icon = ui::icon(ICON_STOP);  // a stop the planner says nothing of: a pin
+        } else {
+          const Vehicle v = ride ? static_cast<Vehicle>(s.vehicle) : vehicle_of(s.stop);
+          icon = glyph_of(v);
+          if (icon.empty()) letter = letter_of(plugin_, v);
+          colour = mark_of(v);
+        }
       }
       ui::set_text(l.icon, icon);
-      lv_obj_set_x(l.icon, text_x_ + (ride ? icon_w_ : 0));
+      ui::set_color(l.icon, colour);
+      const int ix = text_x_ + (ride ? icon_w_ : 0);
+      lv_obj_set_x(l.icon, ix);
+      if (!letter.empty()) l.sign.show(letter, colour, ix, (page_line(i)) , line_h_);
+      else l.sign.hide();
       const int indent = !icons_ ? (s.quiet ? icon_w_ : 0) : stop ? icon_w_ : 2 * icon_w_;
       // How long the ride or walk takes, at the right; the words beside it end before it.
       ui::set_text(l.right, s.right);

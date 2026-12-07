@@ -50,7 +50,10 @@
     "bay": "halte {track}",
     "depart_track": "Vertrekt van spoor {track}",
     "depart_bay": "Vertrekt van halte {track}",
-    "transfer": "Overstappen {t}"
+    "transfer": "Overstappen {t}",
+    "tram_letter": "T",
+    "metro_letter": "M",
+    "ferry_letter": "V"
   },
   "app": {
     "name": "Journey planner",

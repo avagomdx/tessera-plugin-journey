@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4 - 2026-12-07
+- A tram and a metro are told apart from a train, and a ferry from a bus: each has its own icon (Material Design Icons
+  tram, subway-variant, ferry) on a screen whose icons hold it. Tessera's icon set has only the bus and the train so
+  far, so until it has the others a sign of a letter in the kind's colour stands in: a purple T for a tram, a purple M
+  for a metro, a blue F (V in Dutch) for a ferry. A walk takes the walking figure once the set has it.
+
 ## 0.4.3 - 2026-12-07
 - Every stop in the steps has the icon of what it is, in its colour: a train for a station, a bus for a bus stop, a
   tram or metro for theirs (as the planner says it), a pin where it does not say. The rides and walks stand one column

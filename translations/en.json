@@ -50,7 +50,10 @@
     "bay": "stop {track}",
     "depart_track": "Departs from platform {track}",
     "depart_bay": "Departs from stop {track}",
-    "transfer": "Transfer {t}"
+    "transfer": "Transfer {t}",
+    "tram_letter": "T",
+    "metro_letter": "M",
+    "ferry_letter": "F"
   },
   "app": {
     "name": "Journey planner",
