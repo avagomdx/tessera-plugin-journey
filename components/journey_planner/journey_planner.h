@@ -57,11 +57,8 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   bool own_language() const { return language_ >= 0; }
 
   // How many journeys to ask for after the first: three for the tile, more while the list of journeys is open.
-  void want(int later) {
-    if (later == later_wanted_) return;
-    if (later > later_wanted_) later_ms_ = 0;  // ask again now, as far as the list wants
-    later_wanted_ = later;
-  }
+  // More than before goes on from where the last round stopped, without asking the ones there again.
+  void want(int later);
   // The list opened the steps of a journey: Back from them goes to the list again.
   bool from_list() const { return from_list_; }
   void set_from_list(bool on) { from_list_ = on; }
@@ -168,6 +165,14 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::vector<std::vector<Leg>> later_legs_, later_next_;
   uint32_t later_ask_ = 0, later_ms_ = 0;
   int later_round_ = 0;
+  // Tessera's app answers at most 20 asks of a plugin a minute on a screen (FETCH_ASKS_PER_MINUTE) and refuses the
+  // rest, so the plugin keeps under that itself: the journeys of the route first (urgent), the ones after them as the
+  // minute leaves room. An ask that has to wait waits here (its moment, 0 for none) and goes in pump().
+  bool spend(bool urgent);
+  void pump();
+  std::vector<uint32_t> asks_ms_;
+  bool trips_due_ = false;
+  uint32_t later_due_ = 0, after_due_ = 0, later_resume_ = 0, later_sent_ms_ = 0, after_sent_ms_ = 0;
   void ask_after(uint32_t after);
   Route after_route_;
   std::string after_key_;

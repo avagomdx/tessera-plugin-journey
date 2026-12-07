@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 - 2026-12-07
+- Fixed: "The planner does not answer" after opening the list of journeys. Tessera's app answers at most 20 asks of a
+  plugin a minute and refused the rest; the plugin now keeps under that itself (the route's journeys first, the ones
+  after them as the minute leaves room), and the list goes on from where it was instead of asking every journey again.
+
 ## 0.5.0 - 2026-12-07
 - A tap on a journey opens a list of up to ten journeys, one line each (when it leaves and arrives, its vehicles, how
   long it takes), the one tapped in pale blue; a tap there opens its steps, and Back goes to the list again. While the
