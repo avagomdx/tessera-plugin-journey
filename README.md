@@ -55,6 +55,17 @@ Journeys tile on that screen shows it.
   between.
 - When Transitous does not answer, the tile keeps the last journeys it had and says they may be old.
 
+## More journeys
+
+A tap on a journey on the tile opens a list of up to ten, with the one you tapped in pale blue. Tap one there for its
+steps; Back brings you to the list again.
+
+## Language
+
+The tile's option **Language** sets the language of the tile and its cards: English, Nederlands, Deutsch, Français,
+Español or Italiano. **As the screen** follows the language the screen is built in. After a change to a translation,
+run `python3 tools/build_words.py` and commit `components/journey_planner/words.h` with it.
+
 ## Planning for later
 
 Tap **Change** on the tile. Under the route is **Leave: Now**; tap it to choose **Leave** or **Arrive**, a day and

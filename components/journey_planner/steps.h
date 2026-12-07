@@ -8,6 +8,7 @@
 // not a walk of its own. A real walk (to the first stop, from the last, or a longer one between two stops) is a step
 // like a ride, with its minutes. A stop where one step ends and the next starts is said once: the next step's line
 // then only says its platform, or is left out when it has none.
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -39,7 +40,9 @@ struct StepWords {
   std::string bay;           // "stop {track}" (a bus's or a tram's letter or number at a station)
   std::string depart_track;  // "Departs from platform {track}"
   std::string depart_bay;    // "Departs from stop {track}"
-  std::string transfer;      // "Transfer {t}"
+  std::string transfer_walk_wait;  // "Transfer: {walk} walk, {wait} wait"
+  std::string transfer_walk;       // "Transfer: {walk} walk"
+  std::string transfer_wait;       // "Transfer: {wait} wait"
   std::string wait;          // "Wait {t}"
   std::string arrow;         // " - "
   std::function<std::string(uint32_t)> clock;               // a time of day
@@ -106,8 +109,17 @@ inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords 
       const Leg &next = legs[parts[p + 1]];
       const uint32_t gap = next.at > leg.end ? next.at - leg.end : 0;
       const bool rides = !leg.walk() && !next.walk();
-      if (rides && (gap >= 60 || parts[p + 1] != parts[p] + 1))
-        out.push_back({0, w.fill(w.transfer, "t", w.duration(gap)), true});
+      // The walk of the transfer (the legs between the two rides), and the rest of the time between them is waiting.
+      uint32_t walked = 0;
+      for (size_t i = parts[p] + 1; i < parts[p + 1]; i++) walked += legs[i].end > legs[i].at ? legs[i].end - legs[i].at : 0;
+      walked = std::min(walked, gap);
+      const uint32_t waited = gap - walked;
+      if (rides && walked >= 60 && waited >= 60)
+        out.push_back({0, w.fill(w.fill(w.transfer_walk_wait, "walk", w.duration(walked)), "wait", w.duration(waited)), true});
+      else if (rides && walked >= 60)
+        out.push_back({0, w.fill(w.transfer_walk, "walk", w.duration(walked)), true});
+      else if (rides && waited >= 60)
+        out.push_back({0, w.fill(w.transfer_wait, "wait", w.duration(waited)), true});
       else if (gap >= 60)
         out.push_back({0, w.fill(w.wait, "t", w.duration(gap)), true});
     }

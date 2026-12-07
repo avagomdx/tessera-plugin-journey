@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 - 2026-12-07
+- A tap on a journey opens a list of up to ten journeys, one line each (when it leaves and arrives, its vehicles, how
+  long it takes), the one tapped in pale blue; a tap there opens its steps, and Back goes to the list again. While the
+  list is open the plugin asks the planner for more journeys.
+- The tile's option Language: English, Nederlands, Deutsch, Français, Español or Italiano, or as the screen.
+- A transfer says what it is made of: "Transfer: 2 min walk, 4 min wait".
+
 ## 0.4.6 - 2026-12-07
 - "Now" in the time picker puts today and the time of this minute in the field and stays; "Done" takes it. Leaving at
   this minute is leaving now, so the tile follows the clock again.

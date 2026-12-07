@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "steps.h"
+#include "words.h"
 
 namespace esphome::journey_planner {
 
@@ -42,6 +43,29 @@ struct Lit {
 
 class JourneyPlanner : public Component, public tessera::Plugin {
  public:
+  // The words of the language the tile's option Language chose ("en", "nl", ...; "auto" or "" for the screen's own),
+  // from words.h; else the screen's (plugin->text).
+  void set_language(const std::string &code) {
+    int index = -1;
+    for (int i = 0; i < LANGUAGE_COUNT; i++)
+      if (code == LANGUAGES[i]) index = i;
+    if (index != language_) {
+      language_ = index;
+      version_++;
+    }
+  }
+  bool own_language() const { return language_ >= 0; }
+
+  // How many journeys to ask for after the first: three for the tile, more while the list of journeys is open.
+  void want(int later) {
+    if (later == later_wanted_) return;
+    if (later > later_wanted_) later_ms_ = 0;  // ask again now, as far as the list wants
+    later_wanted_ = later;
+  }
+  // The list opened the steps of a journey: Back from them goes to the list again.
+  bool from_list() const { return from_list_; }
+  void set_from_list(bool on) { from_list_ = on; }
+  const char *word(const char *key) const;
   // A key lights up when it is tapped, as on a phone, and goes back at the next interval (a quarter of a second on).
   void lit(Lit *what, uint32_t now_ms) {
     lit_ = what;
@@ -121,6 +145,8 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   void ask_trips();
 
   text::Text *route_{};
+  int language_ = -1, later_wanted_ = 3;
+  bool from_list_ = false;
   Lit *lit_ = nullptr;
   uint32_t lit_ms_ = 0;
   Route screen_;

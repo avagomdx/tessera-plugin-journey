@@ -27,7 +27,9 @@ int main(int argc, char **argv) {
   w.bay = "halte {track}";
   w.depart_track = "Vertrekt van spoor {track}";
   w.depart_bay = "Vertrekt van halte {track}";
-  w.transfer = "Overstappen {t}";
+  w.transfer_walk_wait = "Overstap: {walk} lopen, {wait} wachten";
+  w.transfer_walk = "Overstap: {walk} lopen";
+  w.transfer_wait = "Overstap: {wait} wachten";
   w.wait = "Wacht {t}";
   w.arrow = " - ";
   w.clock = [](uint32_t e) {
