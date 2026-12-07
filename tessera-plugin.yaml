@@ -2,7 +2,7 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.3.1
+version: 0.3.2
 # 0.27: nine fields per leg (eight before).
 api: "0.27"
 icon: train
@@ -52,12 +52,13 @@ fetch:
       items: "$[*]"
       value: id
       label: name
-  # The next journeys between the two stops, every two minutes while a tile shows them. Two journeys, without the walks
-  # (the screen knows a transfer from the times) and without the lines on a map, keep the answer under 64 KB: a journey
-  # with long bus and train lines is about 20 KB, for every stop on the way. Each leg is an item; the screen puts the
-  # legs of one journey together again. The two after them come from "trips_later".
+  # The next journey between the two stops, every two minutes while a tile shows it. One journey at a time, without the
+  # walks (the screen knows a transfer from the times) and without the lines on a map, keeps the answer as small as the
+  # planner makes it: it always sends every stop on the way (about 0.65 KB each), so a journey of 15 stops is about
+  # 20 KB, far under the 64 KB Tessera takes. Each leg is an item; the screen puts the legs of one journey together
+  # again. The journeys after it come from "trips_later", one ask at a time.
   - id: trips
-    url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&detailedLegs=false&detailedTransfers=false&maxItineraries=2&numItineraries=2
+    url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&detailedLegs=false&detailedTransfers=false&maxItineraries=1&numItineraries=1
     every: 2m
     map:
       items: "$.itineraries[*].legs[*]"
@@ -76,7 +77,7 @@ fetch:
   # The same as "trips", for the route chosen on the screen: the screen asks it itself, with the two stops.
   - id: trips_for
     asked: [from, to]
-    url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&detailedLegs=false&detailedTransfers=false&maxItineraries=2&numItineraries=2
+    url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&detailedLegs=false&detailedTransfers=false&maxItineraries=1&numItineraries=1
     every: 2m
     map:
       items: "$.itineraries[*].legs[*]"
@@ -103,10 +104,11 @@ fetch:
         id: id
         name: name
       limit: 5
-  # The two journeys after the ones a tile has: the screen asks it with the time after its last journey.
+  # The journey after the ones a tile has: the screen asks it with the time after its last journey, and again after
+  # that one, until the tile has four.
   - id: trips_later
     asked: [from, to, time]
-    url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&time={time}&detailedLegs=false&detailedTransfers=false&maxItineraries=2&numItineraries=2
+    url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&time={time}&detailedLegs=false&detailedTransfers=false&maxItineraries=1&numItineraries=1
     every: 2m
     map:
       items: "$.itineraries[*].legs[*]"

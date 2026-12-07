@@ -98,10 +98,15 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::string wait_ = "waiting";
   bool stale_ = false, loaded_ = false;
   uint32_t version_ = 0, seen_ms_ = 0, asked_ms_ = 0, trips_ask_ = 0, search_ask_ = 0;
-  // The journeys after the first ones ("trips_later"): for which route and time, and when they were asked.
+  // The journeys after the first ones ("trips_later"), asked one at a time: for which route and time, the legs that
+  // came, the ones of the ask on its way (they take the place of the old ones when the first answer comes), and how
+  // many asks this round made.
+  void ask_later(uint32_t after);
+  Route later_route_;
   std::string later_key_;
-  std::vector<Leg> later_legs_;
+  std::vector<Leg> later_legs_, later_next_;
   uint32_t later_ask_ = 0, later_ms_ = 0;
+  int later_round_ = 0;
   std::vector<Stop> found_;
   std::string search_wait_;
 };

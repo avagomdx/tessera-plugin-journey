@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 - 2026-12-07
+- One journey per ask: the planner always sends every stop on the way, so the smallest ask keeps the answer far
+  under the 64 KB Tessera takes (a journey of 15 stops is about 20 KB). The journeys after it come one ask at a time,
+  up to four in all.
+- When an answer is too large after all (a journey of some 90 stops or more), the tile says so.
+
 ## 0.3.1 - 2026-12-07
 - Fixed: "No journeys found" on a route with long bus and train lines. Its answer grew over the 64 KB Tessera takes, so
   the tile kept journeys that had all left. It now asks for two journeys at a time, and the two after them separately.

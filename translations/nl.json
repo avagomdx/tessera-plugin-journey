@@ -37,7 +37,8 @@
     "searching": "Zoeken…",
     "search_failed": "De planner antwoordt niet",
     "none_found": "Geen halte gevonden",
-    "duration": "{h}u {m}m"
+    "duration": "{h}u {m}m",
+    "too_large": "Deze reis is te lang voor het antwoord van de planner"
   },
   "app": {
     "name": "Journey planner",

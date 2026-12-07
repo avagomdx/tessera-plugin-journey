@@ -37,7 +37,8 @@
     "searching": "Searching…",
     "search_failed": "The planner does not answer",
     "none_found": "No stop found",
-    "duration": "{h}h {m}m"
+    "duration": "{h}h {m}m",
+    "too_large": "This journey is too long for the planner's answer"
   },
   "app": {
     "name": "Journey planner",

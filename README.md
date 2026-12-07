@@ -60,6 +60,9 @@ Journeys tile on that screen shows it.
 - **From** and **To** are stops or stations. For an address, pick the stop nearest to it; the walk at the end is not
   in the times.
 - The steps leave out the walks; the time to change between two vehicles is shown instead.
+- Tessera takes answers of at most 64 KB, and the planner always sends every stop on the way. So the plugin asks for one
+  journey at a time (a journey of 15 stops is about 20 KB). Only a journey of some 90 stops or more is too large; the
+  tile then says so.
 - Transitous is run by volunteers. Sometimes a train is known only from its live data and has no name: the plugin then
   calls it "Train".
 - The editor shows a sketch of the tile (the first line and when it leaves); the screen draws the real one.

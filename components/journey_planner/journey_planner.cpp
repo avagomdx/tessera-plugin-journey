@@ -204,6 +204,9 @@ static std::string iso_time(uint32_t epoch) {
   return text;
 }
 
+// How many journeys the plugin asks for after the first one, one ask each.
+static constexpr int LATER_JOURNEYS = 3;
+
 const std::vector<Leg> &JourneyPlanner::later(const Route &route, uint32_t after) {
   static const std::vector<Leg> none;
   if (!route.valid() || !after) return none;
@@ -212,15 +215,23 @@ const std::vector<Leg> &JourneyPlanner::later(const Route &route, uint32_t after
   if (key != later_key_ || !later_ms_ || now_ms - later_ms_ >= 120000) {
     if (key != later_key_) later_legs_.clear();
     later_key_ = key;
+    later_route_ = route;
     later_ms_ = now_ms;
-    JsonDocument request;
-    request["ask"] = "fetch:trips_later";
-    request["data"]["from"] = route.from.id;
-    request["data"]["to"] = route.to.id;
-    request["data"]["time"] = iso_time(after);
-    later_ask_ = tessera::send(this, request.as<JsonObjectConst>());
+    later_round_ = 0;
+    later_next_.clear();
+    ask_later(after);
   }
   return later_legs_;
+}
+
+void JourneyPlanner::ask_later(uint32_t after) {
+  JsonDocument request;
+  request["ask"] = "fetch:trips_later";
+  request["data"]["from"] = later_route_.from.id;
+  request["data"]["to"] = later_route_.to.id;
+  request["data"]["time"] = iso_time(after);
+  later_ask_ = tessera::send(this, request.as<JsonObjectConst>());
+  later_round_++;
 }
 
 void JourneyPlanner::search(const std::string &query) {
@@ -247,7 +258,15 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
       stale_ = true;  // keep the journeys we had, and say they may be old
     }
   } else if (re && re == later_ask_) {
-    if (ok) later_legs_ = legs_of(m["result"]["items"].as<JsonArrayConst>());
+    // One journey came: keep it, and ask for the one after it until there are enough. A failed ask ends the round;
+    // the next round (in two minutes) tries again.
+    const std::vector<Leg> legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : std::vector<Leg>();
+    for (const Leg &leg : legs) later_next_.push_back(leg);
+    // The next ask starts after the last journey that came leaves (not after its last change).
+    uint32_t last = 0;
+    for (const Journey &j : journeys_of(legs)) last = std::max(last, j.departs());
+    if (later_round_ == 1 || !legs.empty()) later_legs_ = later_next_;
+    if (!legs.empty() && later_round_ < LATER_JOURNEYS) ask_later(last + 60);
   } else if (re && re == search_ask_) {
     found_.clear();
     if (ok) {
@@ -378,7 +397,8 @@ class JourneysTile : public tessera::Tile {
     shown_.clear();
     for (const Journey &j : journeys_)
       if (now && j.departs() + 30 >= now + static_cast<uint32_t>(walk_) * 60) shown_.push_back(j.departs());
-    const char *why = !route.valid() ? "choose" : !now ? "waiting" : !wait.empty() && journeys_.empty() ? (wait == "failed" ? "failed" : "waiting")
+    const char *why = !route.valid() ? "choose" : !now ? "waiting"
+                      : !wait.empty() && journeys_.empty() ? (wait == "failed" ? "failed" : wait == "too_large" ? "too_large" : "waiting")
                                                 : shown_.empty() ? (stale ? "waiting" : "none") : nullptr;
     ui::set_text(note_, why ? plugin_->text(why) : (stale && shown_.size() < rows_.size() ? plugin_->text("old") : ""));
     if (!why && stale && shown_.size() < rows_.size())
