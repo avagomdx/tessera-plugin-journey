@@ -75,8 +75,9 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   uint32_t version() const { return version_; }
 
   // The journeys after `after` (seconds since 1970) for a route: a tile asks, the plugin asks the app at most every two
-  // minutes for the same route, and at once for another route or time. Empty while none came.
-  const std::vector<Leg> &later(const Route &route, uint32_t after);
+  // minutes for the same route, and at once for another route or time. The legs of each answer apart, so legs of
+  // different answers never end up in one journey. Empty while none came.
+  const std::vector<std::vector<Leg>> &later(const Route &route, uint32_t after);
 
   // A tile says it is on the glass, so the plugin asks for the journeys only while someone can see them.
   void seen() { seen_ms_ = millis(); }
@@ -104,7 +105,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   void ask_later(uint32_t after);
   Route later_route_;
   std::string later_key_;
-  std::vector<Leg> later_legs_, later_next_;
+  std::vector<std::vector<Leg>> later_legs_, later_next_;
   uint32_t later_ask_ = 0, later_ms_ = 0;
   int later_round_ = 0;
   std::vector<Stop> found_;

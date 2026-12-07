@@ -195,6 +195,10 @@ void JourneyPlanner::on_interval(uint32_t now_ms) {
 }
 
 // "2026-12-07T18:20:00Z": a moment as the planner takes it.
+// Forward: used by the tile and the card, defined after the plugin's methods.
+static std::vector<Journey> journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
+                                                const Route &route);
+
 static std::string iso_time(uint32_t epoch) {
   const time_t t = static_cast<time_t>(epoch);
   struct tm utc {};
@@ -207,8 +211,8 @@ static std::string iso_time(uint32_t epoch) {
 // How many journeys the plugin asks for after the first one, one ask each.
 static constexpr int LATER_JOURNEYS = 3;
 
-const std::vector<Leg> &JourneyPlanner::later(const Route &route, uint32_t after) {
-  static const std::vector<Leg> none;
+const std::vector<std::vector<Leg>> &JourneyPlanner::later(const Route &route, uint32_t after) {
+  static const std::vector<std::vector<Leg>> none;
   if (!route.valid() || !after) return none;
   const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(after);
   const uint32_t now_ms = millis();
@@ -261,7 +265,7 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     // One journey came: keep it, and ask for the one after it until there are enough. A failed ask ends the round;
     // the next round (in two minutes) tries again.
     const std::vector<Leg> legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : std::vector<Leg>();
-    for (const Leg &leg : legs) later_next_.push_back(leg);
+    if (!legs.empty()) later_next_.push_back(legs);
     // The next ask starts after the last journey that came leaves (not after its last change).
     uint32_t last = 0;
     for (const Journey &j : journeys_of(legs)) last = std::max(last, j.departs());
@@ -283,6 +287,27 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
   }
   version_++;
   tessera::refresh();
+}
+
+// The journeys of the first answer, then those of each answer after it (the plugin asks for them with the time after
+// the last journey), each answer put into journeys on its own: a journey never takes legs of another answer. Sorted by
+// when they leave, without one that came twice.
+static std::vector<Journey> journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
+                                                const Route &route) {
+  std::vector<Journey> all = journeys_of(first);
+  uint32_t last = 0;
+  for (const Journey &j : all) last = std::max(last, j.departs());
+  if (last) {
+    for (const std::vector<Leg> &answer : plugin->later(route, last + 60))
+      for (Journey &j : journeys_of(answer)) all.push_back(std::move(j));
+  }
+  std::stable_sort(all.begin(), all.end(), [](const Journey &a, const Journey &b) { return a.departs() < b.departs(); });
+  all.erase(std::unique(all.begin(), all.end(),
+                        [](const Journey &a, const Journey &b) {
+                          return a.departs() == b.departs() && a.arrives() == b.arrives();
+                        }),
+            all.end());
+  return all;
 }
 
 // ---- The tile ----
@@ -377,20 +402,7 @@ class JourneysTile : public tessera::Tile {
     if (head.empty() || screen) head = route.valid() ? route.from.name + arrow(Font::BODY) + route.to.name : std::string();
     ui::set_text(head_, head);
 
-    // The first two journeys, then the two after them (asked by the plugin with the time after the last one).
-    std::vector<Leg> legs = screen ? plugin_->screen_legs() : own_legs_;
-    uint32_t last = 0;
-    for (const Journey &j : journeys_of(legs)) last = std::max(last, j.departs());
-    if (last) {
-      for (const Leg &leg : plugin_->later(route, last + 60)) legs.push_back(leg);
-    }
-    journeys_ = journeys_of(legs);
-    // A journey can come twice (both answers have it): keep one.
-    journeys_.erase(std::unique(journeys_.begin(), journeys_.end(),
-                                [](const Journey &a, const Journey &b) {
-                                  return a.departs() == b.departs() && a.arrives() == b.arrives();
-                                }),
-                    journeys_.end());
+    journeys_ = journeys_with_later(screen ? plugin_->screen_legs() : own_legs_, plugin_, route);
     const std::string &wait = screen ? plugin_->screen_wait() : own_wait_;
     const bool stale = screen ? plugin_->screen_stale() : own_stale_;
     // The journeys you can still make: not gone, and not leaving before you could walk to the stop.
@@ -700,13 +712,8 @@ class TripCard : public tessera::Card {
     version_ = plugin_->version();
     steps_.clear();
     const uint32_t chosen = plugin_->chosen(tile_);
-    std::vector<Leg> legs = plugin_->changed() ? plugin_->screen_legs() : own_legs_;
-    uint32_t last = 0;
-    for (const Journey &j : journeys_of(legs)) last = std::max(last, j.departs());
-    if (last) {
-      for (const Leg &leg : plugin_->later(plugin_->route(tile_), last + 60)) legs.push_back(leg);
-    }
-    const std::vector<Journey> all = journeys_of(legs);
+    const std::vector<Journey> all =
+        journeys_with_later(plugin_->changed() ? plugin_->screen_legs() : own_legs_, plugin_, plugin_->route(tile_));
     const Journey *found = nullptr;
     for (const Journey &j : all)
       if (j.departs() == chosen) found = &j;

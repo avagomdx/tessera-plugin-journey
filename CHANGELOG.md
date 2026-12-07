@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4 - 2026-12-07
+- Fixed: two journeys could show as one (wrong times, too many vehicles, fewer rows). The journeys of each answer are
+  now made apart and only then put in order; legs of different answers are never joined into one journey.
+
 ## 0.3.3 - 2026-12-07
 - Three journeys on a 2x2 tile of a 4-inch screen: when fewer than three fit, the tile turns compact (less air between
   and inside the journeys, chips just as high as their icon; the times keep their size). Larger tiles keep the roomy
