@@ -2,7 +2,7 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.2.0
+version: 0.3.0
 # 0.27: nine fields per leg (eight before).
 api: "0.27"
 icon: train
@@ -25,8 +25,9 @@ tiles:
     name: tile_name
     icon: train
     sizes: { min: 1x1, max: 4x4, full: true }
-    # Six rows of four labels, a head, a note, and twelve legs of six short texts.
-    memory: 4200
+    # Four journeys of seventeen labels and blocks (times, badge, three vehicle chips, duration, line), a head, a note,
+    # and twelve legs of six short texts.
+    memory: 9000
     data: trips
     example: tile_example
     # How the editor draws the tile (it cannot run the C++): the first leg's line, where it goes, and when it leaves.

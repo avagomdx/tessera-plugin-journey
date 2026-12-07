@@ -45,9 +45,9 @@ Journeys tile on that screen shows it.
 
 ## How it works
 
-- Each row: when you leave and arrive (`08:12 → 09:24`), how long until the first one leaves (`in 7 min`) or how long
-  the others take, and the lines and transfers under it (`56 · Intercity  1 transfer`). A delay of a minute or more
-  shows as `+3`.
+- Each journey: when you leave and arrive, large, with how long until it leaves in a badge (filled for the next one).
+  Under it the vehicles as chips, with a bus or a train icon in their own colour (bus amber, train blue, tram and
+  metro purple), and how long the whole journey takes (`1h 24m`). A delay of a minute or more shows as `+3` in red.
 - A tap on a row opens its steps. Longer journeys have keys at the right to go a page up and down.
 - While a route changed on the screen is shown, the screen asks Transitous itself, every two minutes while you can
   see it.

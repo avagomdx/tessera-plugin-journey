@@ -36,7 +36,8 @@
     "type_more": "Type two letters or more",
     "searching": "Searching…",
     "search_failed": "The planner does not answer",
-    "none_found": "No stop found"
+    "none_found": "No stop found",
+    "duration": "{h}h {m}m"
   },
   "app": {
     "name": "Journey planner",

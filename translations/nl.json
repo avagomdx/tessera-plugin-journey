@@ -36,7 +36,8 @@
     "type_more": "Typ twee letters of meer",
     "searching": "Zoeken…",
     "search_failed": "De planner antwoordt niet",
-    "none_found": "Geen halte gevonden"
+    "none_found": "Geen halte gevonden",
+    "duration": "{h}u {m}m"
   },
   "app": {
     "name": "Journey planner",

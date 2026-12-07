@@ -62,24 +62,43 @@ static std::string name_of(const tessera::Plugin *plugin, const Leg &leg) {
   return plugin->text("train");
 }
 
-// The lines of a journey in a row: "56 · Intercity".
-static std::string lines_of(const tessera::Plugin *plugin, const Journey &j) {
-  std::string out;
-  for (const Leg &leg : j.legs) {
-    if (!out.empty()) out += " · ";
-    out += name_of(plugin, leg);
-  }
-  return out;
-}
-
-// "1:12" for a journey of an hour and twelve minutes, "45 min" below an hour.
+// "1h 12m" for a journey of an hour and twelve minutes ("1u 12m" in Dutch), "45 min" below an hour.
 static std::string duration_text(const tessera::Plugin *plugin, uint32_t seconds) {
   const uint32_t minutes = (seconds + 30) / 60;
   if (minutes < 60) return tessera::format(plugin->text("minutes"), static_cast<long>(minutes));
-  char text[12];
-  snprintf(text, sizeof text, "%u:%02u", static_cast<unsigned>(minutes / 60), static_cast<unsigned>(minutes % 60));
-  return text;
+  const std::string hours = tessera::fill(plugin->text("duration"), "h", std::to_string(minutes / 60));
+  char mins[4];
+  snprintf(mins, sizeof mins, "%02u", static_cast<unsigned>(minutes % 60));
+  return tessera::fill(hours.c_str(), "m", mins);
 }
+
+// Icons of Tessera's set.
+static constexpr uint32_t ICON_BUS = 0xF00E7, ICON_TRAIN = 0xF052C, ICON_ARROW = 0xF0054, ICON_CLOCK = 0xF0150,
+                          ICON_NEXT = 0xF0142;
+
+// The kinds of vehicle the tile tells apart, each with its icon and colour: a bus in amber, a train in blue, a tram or
+// metro in purple, a ferry in green. The mark's colours are the same in light and dark.
+enum class Vehicle : uint8_t { BUS, RAIL, CITY, FERRY };
+
+static Vehicle vehicle_of(const std::string &mode) {
+  if (mode == "BUS" || mode == "COACH") return Vehicle::BUS;
+  if (mode == "TRAM" || mode == "SUBWAY" || mode == "METRO" || mode == "FUNICULAR" || mode == "CABLE_CAR")
+    return Vehicle::CITY;
+  if (mode == "FERRY") return Vehicle::FERRY;
+  return Vehicle::RAIL;
+}
+static uint32_t icon_of(Vehicle v) { return v == Vehicle::BUS || v == Vehicle::FERRY ? ICON_BUS : ICON_TRAIN; }
+static theme::Role mark_of(Vehicle v) {
+  switch (v) {
+    case Vehicle::BUS: return theme::MARK_AMBER;
+    case Vehicle::CITY: return theme::MARK_PURPLE;
+    case Vehicle::FERRY: return theme::MARK_GREEN;
+    default: return theme::MARK_BLUE;
+  }
+}
+
+// An arrow the font has, else a dash: a font without the sign draws an empty box.
+static std::string arrow(Font font) { return ui::covers("→", font) ? " → " : " - "; }
 
 // How late the first vehicle leaves, a minute or more: "+3".
 static int late_minutes(const Journey &j) {
@@ -217,9 +236,14 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
 
 // ---- The tile ----
 //
-// A head with the route and "Change" (a tap there opens the route card), then a row per journey as many as fit: when it
-// leaves and arrives at the left, how long until it leaves (the first one) or how long it takes at the right, and under
-// it the lines and the transfers. A tap on a row opens its steps.
+// A head with the route and "Change" (a tap there opens the route card), then a block per journey, as many as fit:
+//
+//   17:47 ➜ 19:11  +2                              [ 16 min ]
+//   [bus 82] › [train Intercity]                    (clock) 1h 24m
+//
+// The times large, how late it leaves in red, how long until it leaves in a badge (filled for the next one), the
+// vehicles as chips with the icon of a bus or a train in their own colour, and how long the whole journey takes. A thin
+// line between the journeys. A tap on one opens its steps.
 
 class JourneysTile : public tessera::Tile {
  public:
@@ -233,10 +257,14 @@ class JourneysTile : public tessera::Tile {
     late_ = c.options["late"] | true;
     name_ = c.name ? c.name : "";
     plugin_->remember(tile_, Route{stop_of(c.options["from"]), stop_of(c.options["to"])});
+    icons_ = ui::covers(ui::icon(ICON_BUS) + ui::icon(ICON_TRAIN) + ui::icon(ICON_ARROW), Font::ICON_SMALL);
 
-    gap_ = ui::px(ui::large() ? 6 : 4);
+    gap_ = ui::px(ui::large() ? 7 : 4);
+    pad_ = ui::px(ui::large() ? 7 : 5);
     head_h_ = ui::line_height(Font::BODY);
-    row_h_ = ui::line_height(Font::TITLE) + ui::line_height(Font::BODY) + gap_;
+    chip_h_ = std::max(ui::line_height(Font::ICON_SMALL), ui::line_height(Font::BODY)) + ui::px(4);
+    row_h_ = ui::line_height(Font::TITLE) + ui::px(4) + chip_h_ + 2 * gap_ + 1;
+
     change_ = ui::label(c.parent, Font::BODY, theme::ACCENT);
     lv_obj_set_style_text_align(change_, LV_TEXT_ALIGN_RIGHT, 0);
     const std::string change = plugin_->text("change_route");
@@ -247,18 +275,37 @@ class JourneysTile : public tessera::Tile {
     head_ = ui::label(c.parent, Font::BODY, theme::MUTED);
     lv_obj_set_size(head_, std::max(1, width_ - cw - ui::px(6)), head_h_);
     lv_obj_set_pos(head_, 0, 0);
+
     const int top = head_h_ + gap_;
-    const int count = std::max(1, std::min(MAX_ROWS, (height_ - top + gap_) / row_h_));
+    const int count = std::max(1, std::min(MAX_ROWS, (height_ - top + 1) / row_h_));
     rows_.resize(count);
     for (int i = 0; i < count; i++) {
       Row &r = rows_[i];
       r.y = top + i * row_h_;
-      r.times = ui::label(c.parent, Font::TITLE, theme::INK);
-      r.when = ui::label(c.parent, Font::TITLE, theme::ACCENT);
-      lv_obj_set_style_text_align(r.when, LV_TEXT_ALIGN_RIGHT, 0);
-      r.lines = ui::label(c.parent, Font::BODY, theme::MUTED);
+      r.depart = ui::label(c.parent, Font::TITLE, theme::INK);
+      r.arrow = ui::label(c.parent, icons_ ? Font::ICON_SMALL : Font::TITLE, theme::MUTED);
+      ui::set_text(r.arrow, icons_ ? ui::icon(ICON_ARROW) : "-");
+      r.arrive = ui::label(c.parent, Font::TITLE, theme::INK);
       r.late = ui::label(c.parent, Font::BODY, theme::MUTED);
-      lv_obj_set_style_text_align(r.late, LV_TEXT_ALIGN_RIGHT, 0);
+      r.badge = ui::block(c.parent, theme::ACCENT);
+      r.badge_text = ui::label(c.parent, Font::BODY, theme::ON_ACCENT);
+      lv_obj_set_style_text_align(r.badge_text, LV_TEXT_ALIGN_CENTER, 0);
+      for (int k = 0; k < MAX_CHIPS; k++) {
+        Chip &ch = r.chips[k];
+        ch.block = ui::block(c.parent, theme::RAISED);
+        ch.icon = ui::label(c.parent, Font::ICON_SMALL, theme::MARK_BLUE);
+        ch.text = ui::label(c.parent, Font::BODY, theme::INK);
+        if (k + 1 < MAX_CHIPS) {
+          r.next[k] = ui::label(c.parent, Font::ICON_SMALL, theme::SUBTLE);
+          ui::set_text(r.next[k], icons_ ? ui::icon(ICON_NEXT) : ">");
+        }
+      }
+      r.more = ui::label(c.parent, Font::BODY, theme::MUTED);
+      r.clock = ui::label(c.parent, Font::ICON_SMALL, theme::MUTED);
+      ui::set_text(r.clock, icons_ ? ui::icon(ICON_CLOCK) : "");
+      r.duration = ui::label(c.parent, Font::BODY, theme::MUTED);
+      r.line = ui::block(c.parent, theme::LINE);
+      lv_obj_set_style_radius(r.line, 0, 0);
     }
     note_ = ui::label(c.parent, Font::BODY_LARGE, theme::MUTED);
     lv_obj_set_size(note_, width_, ui::line_height(Font::BODY_LARGE));
@@ -276,46 +323,48 @@ class JourneysTile : public tessera::Tile {
     const Route route = plugin_->route(tile_);
     const bool screen = plugin_->changed();
     std::string head = name_;
-    if (head.empty() || screen) head = route.valid() ? route.from.name + " → " + route.to.name : std::string();
+    if (head.empty() || screen) head = route.valid() ? route.from.name + arrow(Font::BODY) + route.to.name : std::string();
     ui::set_text(head_, head);
 
-    const std::vector<Journey> all = journeys_of(screen ? plugin_->screen_legs() : own_legs_);
+    journeys_ = journeys_of(screen ? plugin_->screen_legs() : own_legs_);
     const std::string &wait = screen ? plugin_->screen_wait() : own_wait_;
     const bool stale = screen ? plugin_->screen_stale() : own_stale_;
     // The journeys you can still make: not gone, and not leaving before you could walk to the stop.
     shown_.clear();
-    for (const Journey &j : all)
+    for (const Journey &j : journeys_)
       if (now && j.departs() + 30 >= now + static_cast<uint32_t>(walk_) * 60) shown_.push_back(j.departs());
-    journeys_ = all;
-    const char *why = !route.valid() ? "choose" : !now ? "waiting" : !wait.empty() && all.empty() ? (wait == "failed" ? "failed" : "waiting")
+    const char *why = !route.valid() ? "choose" : !now ? "waiting" : !wait.empty() && journeys_.empty() ? (wait == "failed" ? "failed" : "waiting")
                                                 : shown_.empty() ? "none" : nullptr;
-    ui::set_text(note_, why ? plugin_->text(why) : "");
+    ui::set_text(note_, why ? plugin_->text(why) : (stale && shown_.size() < rows_.size() ? plugin_->text("old") : ""));
+    if (!why && stale && shown_.size() < rows_.size())
+      lv_obj_set_pos(note_, 0, rows_[shown_.size()].y + gap_);
+    else
+      lv_obj_set_pos(note_, 0, head_h_ + gap_);
     for (size_t i = 0; i < rows_.size(); i++) {
-      Row &r = rows_[i];
       const Journey *j = i < shown_.size() && !why ? find(shown_[i]) : nullptr;
-      if (!j) {
-        paint_row(r, "", "", "", "", false);
-        continue;
-      }
-      const std::string times = tessera::clock_text(j->departs()) + " → " + tessera::clock_text(j->arrives());
-      const std::string when = i == 0 ? until_text(j->departs(), now) : duration_text(plugin_, j->arrives() - j->departs());
-      std::string lines = lines_of(plugin_, *j);
-      if (j->transfers() > 0) lines += "  " + tessera::format(plugin_->text("transfers"), static_cast<long>(j->transfers()));
-      const int late = late_ ? late_minutes(*j) : 0;
-      paint_row(r, times, when, lines, late ? tessera::format(plugin_->text("late"), static_cast<long>(late)) : "", late > 0);
+      paint_row(rows_[i], j, now, i == 0, i + 1 < std::min(rows_.size(), shown_.size()));
     }
-    if (stale && !why && rows_.size() > shown_.size()) ui::set_text(rows_.back().lines, plugin_->text("old"));
   }
 
   void on_theme() override {
-    for (Row &r : rows_) {
-      ui::set_color(r.times, theme::INK);
-      ui::set_color(r.when, theme::ACCENT);
-      ui::set_color(r.lines, theme::MUTED);
-    }
     ui::set_color(head_, theme::MUTED);
     ui::set_color(change_, theme::ACCENT);
     ui::set_color(note_, theme::MUTED);
+    for (Row &r : rows_) {
+      ui::set_color(r.depart, theme::INK);
+      ui::set_color(r.arrive, theme::INK);
+      ui::set_color(r.arrow, theme::MUTED);
+      ui::set_color(r.clock, theme::MUTED);
+      ui::set_color(r.duration, theme::MUTED);
+      ui::set_color(r.more, theme::MUTED);
+      ui::set_fill(r.line, Tone::NORMAL, theme::LINE);
+      for (int k = 0; k < MAX_CHIPS; k++) {
+        ui::set_fill(r.chips[k].block, Tone::NORMAL, theme::RAISED);
+        ui::set_color(r.chips[k].text, theme::INK);
+        if (k + 1 < MAX_CHIPS) ui::set_color(r.next[k], theme::SUBTLE);
+      }
+      r.first = !r.first;  // paint the badge again
+    }
   }
 
   void on_tap() override {
@@ -326,19 +375,26 @@ class JourneysTile : public tessera::Tile {
       return;
     }
     int row = at.y >= 0 ? (at.y - (head_h_ + gap_)) / row_h_ : 0;
-    if (row < 0 || row >= static_cast<int>(shown_.size())) row = 0;
+    if (row < 0 || row >= static_cast<int>(std::min(shown_.size(), rows_.size()))) row = 0;
     const Journey *j = find(shown_[row]);
     if (!j) return;
     plugin_->choose(tile_, j->departs());
     tessera::open_card(plugin_->plugin_id(), "trip", "", tile_,
-                       tessera::clock_text(j->departs()) + " → " + tessera::clock_text(j->arrives()));
+                       tessera::clock_text(j->departs()) + arrow(Font::TITLE) + tessera::clock_text(j->arrives()));
   }
 
  private:
-  static constexpr int MAX_ROWS = 6;
+  static constexpr int MAX_ROWS = 4;
+  static constexpr int MAX_CHIPS = 3;
+  struct Chip {
+    lv_obj_t *block{}, *icon{}, *text{};
+  };
   struct Row {
     int y = 0;
-    lv_obj_t *times{}, *when{}, *lines{}, *late{};
+    bool first = false;
+    lv_obj_t *depart{}, *arrow{}, *arrive{}, *late{}, *badge{}, *badge_text{}, *more{}, *clock{}, *duration{}, *line{};
+    lv_obj_t *next[MAX_CHIPS - 1]{};
+    Chip chips[MAX_CHIPS];
   };
 
   const Journey *find(uint32_t departs) const {
@@ -347,37 +403,126 @@ class JourneysTile : public tessera::Tile {
     return nullptr;
   }
 
-  // "in 7 min", "now", or the time of day an hour or more away.
+  // "16 min", "now", or the time of day an hour or more away.
   std::string until_text(uint32_t at, uint32_t now) const {
     if (at <= now + 59) return plugin_->text("now");
     const uint32_t minutes = (at - now) / 60;
     if (minutes >= 60) return tessera::clock_text(at);
-    return tessera::format(plugin_->text("in_minutes"), static_cast<long>(minutes));
+    return tessera::format(plugin_->text("minutes"), static_cast<long>(minutes));
   }
 
-  void paint_row(Row &r, const std::string &times, const std::string &when, const std::string &lines,
-                 const std::string &late, bool is_late) {
-    const int th = ui::line_height(Font::TITLE), bh = ui::line_height(Font::BODY);
-    const int when_w = when.empty() ? 0 : ui::text_width(when, Font::TITLE) + ui::px(2);
-    ui::set_text(r.when, when);
-    lv_obj_set_size(r.when, std::max(1, when_w), th);
-    lv_obj_set_pos(r.when, width_ - when_w, r.y);
-    ui::set_text(r.times, times);
-    lv_obj_set_size(r.times, std::max(1, width_ - when_w - (when_w ? ui::px(6) : 0)), th);
-    lv_obj_set_pos(r.times, 0, r.y);
-    const int late_w = late.empty() ? 0 : ui::text_width(late, Font::BODY) + ui::px(2);
-    ui::set_text(r.late, late);
-    ui::set_tone(r.late, is_late ? Tone::ALERT : Tone::NORMAL, theme::MUTED);
-    lv_obj_set_size(r.late, std::max(1, late_w), bh);
-    lv_obj_set_pos(r.late, width_ - late_w, r.y + th);
-    ui::set_text(r.lines, lines);
-    lv_obj_set_size(r.lines, std::max(1, width_ - late_w - (late_w ? ui::px(6) : 0)), bh);
-    lv_obj_set_pos(r.lines, 0, r.y + th);
+  // A label at (x, y), as wide as its text; returns its right edge.
+  static int place(lv_obj_t *label, const std::string &text, Font font, int x, int y, int max_w = 0) {
+    ui::set_text(label, text);
+    int w = text.empty() ? 1 : ui::text_width(text, font) + ui::px(2);
+    if (max_w > 0) w = std::min(w, max_w);
+    lv_obj_set_size(label, std::max(1, w), ui::line_height(font));
+    lv_obj_set_pos(label, x, y);
+    return x + (text.empty() ? 0 : w);
+  }
+
+  void paint_row(Row &r, const Journey *j, uint32_t now, bool first, bool line_under) {
+    const bool show = j != nullptr;
+    for (lv_obj_t *o : {r.depart, r.arrow, r.arrive, r.late, r.badge, r.badge_text, r.more, r.clock, r.duration})
+      shown(o, show);
+    shown(r.line, show && line_under);
+    for (int k = 0; k < MAX_CHIPS; k++) {
+      shown(r.chips[k].block, false);
+      shown(r.chips[k].icon, false);
+      shown(r.chips[k].text, false);
+      if (k + 1 < MAX_CHIPS) shown(r.next[k], false);
+    }
+    if (!show) return;
+
+    const int th = ui::line_height(Font::TITLE);
+    // Line one: the times, the delay, and the badge with how long until it leaves.
+    const std::string until = until_text(j->departs(), now);
+    const int bw = ui::text_width(until, Font::BODY) + 2 * pad_;
+    const int bh = ui::line_height(Font::BODY) + ui::px(4);
+    lv_obj_set_size(r.badge, bw, bh);
+    lv_obj_set_pos(r.badge, width_ - bw, r.y + (th - bh) / 2);
+    lv_obj_set_style_radius(r.badge, bh / 2, 0);
+    if (r.first != first || !painted_) {
+      ui::set_fill(r.badge, Tone::NORMAL, first ? theme::ACCENT : theme::RAISED);
+      ui::set_color(r.badge_text, first ? theme::ON_ACCENT : theme::INK);
+      r.first = first;
+    }
+    ui::set_text(r.badge_text, until);
+    lv_obj_set_size(r.badge_text, bw, ui::line_height(Font::BODY));
+    lv_obj_set_pos(r.badge_text, width_ - bw, r.y + (th - bh) / 2 + ui::px(2));
+
+    int x = place(r.depart, tessera::clock_text(j->departs()), Font::TITLE, 0, r.y);
+    const Font af = icons_ ? Font::ICON_SMALL : Font::TITLE;
+    x = place(r.arrow, icons_ ? ui::icon(ICON_ARROW) : "-", af, x + ui::px(6), r.y + (th - ui::line_height(af)) / 2);
+    x = place(r.arrive, tessera::clock_text(j->arrives()), Font::TITLE, x + ui::px(6), r.y);
+    const int late = late_ ? late_minutes(*j) : 0;
+    place(r.late, late ? tessera::format(plugin_->text("late"), static_cast<long>(late)) : "", Font::BODY, x + ui::px(8),
+          r.y + th - ui::line_height(Font::BODY));
+    ui::set_tone(r.late, late ? Tone::ALERT : Tone::NORMAL, theme::MUTED);
+
+    // Line two: the vehicles as chips, and how long the journey takes at the right.
+    const int y2 = r.y + th + ui::px(4);
+    const std::string dur = duration_text(plugin_, j->arrives() - j->departs());
+    const int dw = ui::text_width(dur, Font::BODY) + ui::px(2);
+    const int cw = icons_ ? ui::text_width(ui::icon(ICON_CLOCK), Font::ICON_SMALL) : 0;
+    const int dx = width_ - dw;
+    place(r.duration, dur, Font::BODY, dx, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
+    place(r.clock, icons_ ? ui::icon(ICON_CLOCK) : "", Font::ICON_SMALL, dx - cw - ui::px(4),
+          y2 + (chip_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
+    const int limit = dx - cw - ui::px(12);
+
+    int cx = 0;
+    const int count = std::min(static_cast<int>(j->legs.size()), MAX_CHIPS);
+    for (int k = 0; k < count; k++) {
+      const Leg &leg = j->legs[k];
+      Chip &ch = r.chips[k];
+      const Vehicle v = vehicle_of(leg.mode);
+      const std::string icon = icons_ ? ui::icon(icon_of(v)) : "";
+      const int iw = icons_ ? ui::text_width(icon, Font::ICON_SMALL) : 0;
+      const std::string name = name_of(plugin_, leg);
+      const int room = limit - cx - 2 * pad_ - iw - ui::px(4);
+      if (room < ui::px(20)) {
+        place(r.more, "+" + std::to_string(static_cast<int>(j->legs.size()) - k), Font::BODY, cx,
+              y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
+        shown(r.more, true);
+        break;
+      }
+      const int nw = std::min(ui::text_width(name, Font::BODY) + ui::px(2), room);
+      const int w = pad_ + iw + (iw ? ui::px(4) : 0) + nw + pad_;
+      shown(ch.block, true);
+      shown(ch.icon, icons_);
+      shown(ch.text, true);
+      lv_obj_set_size(ch.block, w, chip_h_);
+      lv_obj_set_pos(ch.block, cx, y2);
+      lv_obj_set_style_radius(ch.block, chip_h_ / 2, 0);
+      ui::set_color(ch.icon, mark_of(v));
+      place(ch.icon, icon, Font::ICON_SMALL, cx + pad_, y2 + (chip_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
+      place(ch.text, name, Font::BODY, cx + pad_ + iw + (iw ? ui::px(4) : 0), y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2,
+            nw);
+      cx += w;
+      if (k + 1 < count) {
+        const int nx = ui::text_width(icons_ ? ui::icon(ICON_NEXT) : ">", Font::ICON_SMALL);
+        place(r.next[k], icons_ ? ui::icon(ICON_NEXT) : ">", Font::ICON_SMALL, cx + ui::px(2),
+              y2 + (chip_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
+        shown(r.next[k], true);
+        cx += nx + ui::px(4);
+      }
+      if (k == count - 1 && static_cast<int>(j->legs.size()) > count) {
+        place(r.more, "+" + std::to_string(static_cast<int>(j->legs.size()) - count), Font::BODY, cx + ui::px(6),
+              y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
+      } else if (k == count - 1) {
+        ui::set_text(r.more, "");
+      }
+    }
+    // The thin line under the journey.
+    lv_obj_set_size(r.line, width_, 1);
+    lv_obj_set_pos(r.line, 0, r.y + row_h_ - gap_ - 1 + gap_ / 2);
+    painted_ = true;
   }
 
   JourneyPlanner *plugin_;
-  int width_ = 0, height_ = 0, tile_ = -1, walk_ = 0, gap_ = 0, head_h_ = 0, row_h_ = 1;
-  bool late_ = true, own_stale_ = false;
+  int width_ = 0, height_ = 0, tile_ = -1, walk_ = 0, gap_ = 0, pad_ = 0, head_h_ = 0, chip_h_ = 0, row_h_ = 1;
+  bool late_ = true, own_stale_ = false, icons_ = true, painted_ = false;
   std::string name_, own_wait_;
   std::vector<Leg> own_legs_;
   std::vector<Journey> journeys_;
@@ -412,7 +557,13 @@ class TripCard : public tessera::Card {
       lv_obj_set_pos(l.time, 0, i * line_h_);
       lv_obj_set_size(l.text, std::max(1, width_ - key_ - ui::px(8) - tw), ui::line_height(Font::BODY));
       lv_obj_set_pos(l.text, tw, i * line_h_ + (ui::line_height(Font::TITLE) - ui::line_height(Font::BODY)) / 2);
+      l.icon = ui::label(c.parent, Font::ICON_SMALL, theme::MARK_BLUE);
+      lv_obj_set_size(l.icon, ui::line_height(Font::ICON_SMALL) + ui::px(4), ui::line_height(Font::ICON_SMALL));
+      lv_obj_set_pos(l.icon, tw, i * line_h_ + (ui::line_height(Font::TITLE) - ui::line_height(Font::ICON_SMALL)) / 2);
     }
+    text_x_ = tw;
+    icon_w_ = ui::line_height(Font::ICON_SMALL) + ui::px(8);
+    icons_ = ui::covers(ui::icon(ICON_BUS) + ui::icon(ICON_TRAIN), Font::ICON_SMALL);
     up_ = ui::block(c.parent, theme::RAISED);
     down_ = ui::block(c.parent, theme::RAISED);
     lv_obj_set_size(up_, key_, key_);
@@ -457,10 +608,11 @@ class TripCard : public tessera::Card {
   struct Step {
     uint32_t at;
     std::string text;
-    bool quiet;  // a ride or a change: muted, without a time
+    bool quiet;      // a ride or a change: muted, without a time
+    int vehicle = -1;  // a ride: its kind of vehicle (Vehicle), shown as its icon in its colour
   };
   struct Line {
-    lv_obj_t *time{}, *text{};
+    lv_obj_t *time{}, *text{}, *icon{};
   };
 
   // The steps of the journey chosen on the tile, from the journeys the tile shows (its own, or the screen's route's).
@@ -485,15 +637,15 @@ class TripCard : public tessera::Card {
         if (!leg.track.empty()) from += "  " + tessera::fill(plugin_->text("track"), "track", leg.track);
         steps_.push_back({leg.at, from, false});
         std::string ride = name_of(plugin_, leg);
-        if (!leg.head.empty()) ride += " → " + leg.head;
+        if (!leg.head.empty()) ride += arrow(Font::BODY) + leg.head;
         if (leg.plan && leg.at >= leg.plan + 60)
           ride += "  " + tessera::format(plugin_->text("late"), static_cast<long>((leg.at - leg.plan) / 60));
-        steps_.push_back({0, "   " + ride, true});
+        steps_.push_back({0, ride, true, static_cast<int>(vehicle_of(leg.mode))});
         steps_.push_back({leg.end, leg.to, false});
         if (i + 1 < found->legs.size()) {
           const uint32_t next = found->legs[i + 1].at;
           const long change = next > leg.end ? static_cast<long>((next - leg.end) / 60) : 0;
-          steps_.push_back({0, "   " + tessera::format(plugin_->text("change"), change), true});
+          steps_.push_back({0, tessera::format(plugin_->text("change"), change), true});
         }
       }
     }
@@ -511,13 +663,19 @@ class TripCard : public tessera::Card {
       if (n >= steps_.size()) {
         ui::set_text(l.time, "");
         ui::set_text(l.text, "");
+        ui::set_text(l.icon, "");
         continue;
       }
       const Step &s = steps_[n];
       ui::set_text(l.time, s.at ? tessera::clock_text(s.at) : "");
       ui::set_color(l.time, theme::INK);
+      // A ride: the icon of its vehicle in its colour, the line beside it.
+      const bool ride = s.vehicle >= 0;
+      ui::set_text(l.icon, ride && icons_ ? ui::icon(icon_of(static_cast<Vehicle>(s.vehicle))) : "");
+      if (ride) ui::set_color(l.icon, mark_of(static_cast<Vehicle>(s.vehicle)));
+      lv_obj_set_x(l.text, text_x_ + (ride && icons_ ? icon_w_ : (s.quiet ? icon_w_ : 0)));
       ui::set_text(l.text, s.text);
-      ui::set_color(l.text, s.quiet ? theme::MUTED : theme::INK);
+      ui::set_color(l.text, s.quiet && !ride ? theme::MUTED : theme::INK);
     }
     const bool up = page_ > 0, down = page_ + 1 < pages();
     shown(up_, up);
@@ -529,7 +687,8 @@ class TripCard : public tessera::Card {
   }
 
   JourneyPlanner *plugin_;
-  int tile_ = -1, width_ = 0, height_ = 0, line_h_ = 1, key_ = 0, count_ = 1, page_ = 0;
+  int tile_ = -1, width_ = 0, height_ = 0, line_h_ = 1, key_ = 0, count_ = 1, page_ = 0, text_x_ = 0, icon_w_ = 0;
+  bool icons_ = true;
   uint32_t version_ = 0;
   std::vector<Leg> own_legs_;
   std::vector<Step> steps_;
