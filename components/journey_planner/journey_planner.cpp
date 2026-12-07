@@ -354,10 +354,14 @@ class JourneysTile : public tessera::Tile {
 
     const int top = head_h_ + head_gap_;
     const int count = std::max(1, std::min(MAX_ROWS, (height_ - top + 1) / row_h_));
+    // The room left under the last journey is shared out: each journey gets an equal part, half above and half under
+    // it, so the journeys fill the tile to its foot.
+    const int extra = std::max(0, (height_ - top - count * row_h_) / count);
+    row_h_ += extra;
     rows_.resize(count);
     for (int i = 0; i < count; i++) {
       Row &r = rows_[i];
-      r.y = top + i * row_h_;
+      r.y = top + i * row_h_ + extra / 2;
       r.depart = ui::label(c.parent, times_, theme::INK);
       r.arrow = ui::label(c.parent, icons_ ? Font::ICON_SMALL : times_, theme::MUTED);
       ui::set_text(r.arrow, icons_ ? ui::icon(ICON_ARROW) : "-");
@@ -606,7 +610,9 @@ class JourneysTile : public tessera::Tile {
     }
     // The thin line under the journey.
     lv_obj_set_size(r.line, width_, 1);
-    lv_obj_set_pos(r.line, 0, r.y + row_h_ - gap_ - 1 + gap_ / 2);
+    // The line halfway between this journey's foot and the next one's top.
+    const int content_h = th + line_gap_ + chip_h_;
+    lv_obj_set_pos(r.line, 0, r.y + content_h + (row_h_ - content_h) / 2);
     painted_ = true;
   }
 

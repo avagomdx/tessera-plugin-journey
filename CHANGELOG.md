@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5 - 2026-12-07
+- The journeys fill the tile to its foot: the room left under the last one is shared out between them, with the line
+  halfway between two journeys.
+
 ## 0.3.4 - 2026-12-07
 - Fixed: two journeys could show as one (wrong times, too many vehicles, fewer rows). The journeys of each answer are
   now made apart and only then put in order; legs of different answers are never joined into one journey.
