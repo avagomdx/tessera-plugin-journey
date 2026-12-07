@@ -66,7 +66,15 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   bool changed() const { return screen_.valid(); }
   Route route(int tile) const { return changed() ? screen_ : default_route(tile); }
   void set_screen_route(const Route &route);
-  void forget_screen_route() { set_screen_route(Route{}); }
+  void forget_screen_route() {
+    when_ = 0;
+    set_screen_route(Route{});
+  }
+
+  // When to leave, chosen on the screen (seconds since 1970); 0 for now. Choosing a time makes the tile's route the
+  // screen's, so the plugin asks for the journeys itself. Kept with the route, until the time has passed.
+  uint32_t when() const { return when_; }
+  void set_when(int tile, uint32_t when);
 
   // The journeys of the screen's route, and whether they came: "" when they did, else "waiting" or "failed".
   const std::vector<Leg> &screen_legs() const { return legs_; }
@@ -89,10 +97,12 @@ class JourneyPlanner : public Component, public tessera::Plugin {
 
  private:
   void load();
+  void save();
   void ask_trips();
 
   text::Text *route_{};
   Route screen_;
+  uint32_t when_ = 0;
   Route defaults_[MAX_TILES];
   uint32_t chosen_[MAX_TILES] = {};
   std::vector<Leg> legs_;

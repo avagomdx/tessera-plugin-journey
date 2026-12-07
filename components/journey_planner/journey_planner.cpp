@@ -113,6 +113,13 @@ static theme::Role mark_of(Vehicle v) {
 // An arrow the font has, else a dash: a font without the sign draws an empty box.
 static std::string arrow(Font font) { return ui::covers("→", font) ? " → " : " - "; }
 
+// A chosen time to leave as words: "Today 18:30", "Tomorrow 07:15", "vr 11 dec 09:00".
+static std::string when_text(const tessera::Plugin *plugin, uint32_t when) {
+  const int32_t days = tessera::days_from_today(when);
+  const std::string day = days == 0 ? plugin->text("today") : days == 1 ? tessera::days_text(1) : tessera::date_text(when);
+  return day + " " + tessera::clock_text(when);
+}
+
 // How late the first vehicle leaves, a minute or more: "+3". A walk is never late.
 static int late_minutes(const Journey &j) {
   for (const Leg &leg : j.legs) {
@@ -169,7 +176,8 @@ void JourneyPlanner::load() {
     }
   }
   parts.push_back(part);
-  if (parts.size() == 4) screen_ = Route{{parts[0], parts[1]}, {parts[2], parts[3]}};
+  if (parts.size() >= 4) screen_ = Route{{parts[0], parts[1]}, {parts[2], parts[3]}};
+  if (parts.size() >= 5) when_ = static_cast<uint32_t>(strtoul(parts[4].c_str(), nullptr, 10));
   version_++;
 }
 
@@ -180,24 +188,46 @@ void JourneyPlanner::set_screen_route(const Route &route) {
   stale_ = false;
   asked_ms_ = 0;
   version_++;
-  if (route_) {
-    auto clean = [](std::string text) {
-      std::replace(text.begin(), text.end(), '|', '/');
-      return text.substr(0, 60);
-    };
-    const std::string value = route.valid() ? clean(route.from.id) + "|" + clean(route.from.name) + "|" +
-                                                  clean(route.to.id) + "|" + clean(route.to.name)
-                                            : std::string();
-    route_->make_call().set_value(value).perform();
-  }
+  save();
   tessera::refresh();
 }
 
+void JourneyPlanner::set_when(int tile, uint32_t when) {
+  if (!screen_.valid()) screen_ = default_route(tile);
+  if (!screen_.valid()) return;
+  when_ = when;
+  legs_.clear();
+  wait_ = "waiting";
+  stale_ = false;
+  asked_ms_ = 0;
+  version_++;
+  save();
+  tessera::refresh();
+}
+
+// The text entity: "from id|from name|to id|to name|when" (when: seconds since 1970, 0 for now).
+void JourneyPlanner::save() {
+  if (!route_) return;
+  auto clean = [](std::string text) {
+    std::replace(text.begin(), text.end(), '|', '/');
+    return text.substr(0, 50);
+  };
+  const std::string value = screen_.valid() ? clean(screen_.from.id) + "|" + clean(screen_.from.name) + "|" +
+                                                  clean(screen_.to.id) + "|" + clean(screen_.to.name) + "|" +
+                                                  std::to_string(when_)
+                                            : std::string();
+  route_->make_call().set_value(value).perform();
+}
+
+static std::string iso_time(uint32_t epoch);
+
 void JourneyPlanner::ask_trips() {
   JsonDocument request;
-  request["ask"] = "fetch:trips_for";
+  // A time chosen: the journeys from then on ("trips_later" takes a time); else from now.
+  request["ask"] = when_ ? "fetch:trips_later" : "fetch:trips_for";
   request["data"]["from"] = screen_.from.id;
   request["data"]["to"] = screen_.to.id;
+  if (when_) request["data"]["time"] = iso_time(when_);
   trips_ask_ = tessera::send(this, request.as<JsonObjectConst>());
   asked_ms_ = millis();
   if (!trips_ask_) wait_ = "failed";
@@ -205,6 +235,14 @@ void JourneyPlanner::ask_trips() {
 
 void JourneyPlanner::on_interval(uint32_t now_ms) {
   if (!loaded_) load();
+  // A chosen time that has passed: from now on again.
+  const uint32_t now = tessera::epoch();
+  if (when_ && now && now > when_ + 60) {
+    when_ = 0;
+    asked_ms_ = 0;
+    save();
+    version_++;
+  }
   if (!screen_.valid() || now_ms - seen_ms_ > 5000) return;  // nobody sees the journeys: ask nothing
   const uint32_t every = wait_ == "failed" ? 30000 : 120000;
   if (!asked_ms_ || now_ms - asked_ms_ >= every) ask_trips();
@@ -367,6 +405,7 @@ class JourneysTile : public tessera::Tile {
     head_ = ui::label(c.parent, Font::BODY, theme::MUTED);
     lv_obj_set_size(head_, std::max(1, width_ - cw - ui::px(6)), head_h_);
     lv_obj_set_pos(head_, 0, 0);
+    lv_label_set_long_mode(head_, LV_LABEL_LONG_MODE_DOTS);
 
     const int top = head_h_ + head_gap_;
     const int count = std::max(1, std::min(MAX_ROWS, (height_ - top + 1) / row_h_));
@@ -420,7 +459,11 @@ class JourneysTile : public tessera::Tile {
     const bool screen = plugin_->changed();
     std::string head = name_;
     if (head.empty() || screen) head = route.valid() ? route.from.name + arrow(Font::BODY) + route.to.name : std::string();
+    // A time chosen on the screen: the head starts with it, in the screen's blue ("Tomorrow 07:30 · ...").
+    const uint32_t when = plugin_->when();
+    if (when) head = when_text(plugin_, when) + "  ·  " + head;
     ui::set_text(head_, head);
+    ui::set_color(head_, when ? theme::ACCENT : theme::MUTED);
 
     journeys_ = journeys_with_later(screen ? plugin_->screen_legs() : own_legs_, plugin_, route);
     const std::string &wait = screen ? plugin_->screen_wait() : own_wait_;
@@ -518,6 +561,9 @@ class JourneysTile : public tessera::Tile {
     // Always how many minutes from now, also past an hour: the clock time is already at the left.
     if (at <= now + 59) return plugin_->text("now");
     const uint32_t minutes = (at - now) / 60;
+    // Another day (a time chosen on the screen): the day, as minutes would run into the thousands.
+    const int32_t days = tessera::days_from_today(at);
+    if (days >= 1 && minutes >= 600) return tessera::days_text(days);
     return tessera::format(plugin_->text("minutes"), static_cast<long>(minutes));
   }
 
@@ -839,11 +885,17 @@ class TripCard : public tessera::Card {
   lv_obj_t *up_{}, *down_{}, *up_label_{}, *down_label_{};
 };
 
-// ---- The card "route": change the route on the screen ----
+// ---- The card "route": change the route and when to leave, on the screen ----
 //
-// First the route: From and To (a tap on either searches), "Swap" for the way back, and "Default route" when the route
-// was changed on the screen. Searching: what is typed on a keyboard of letters, the stops the planner finds for it
-// (asked a second after the last key), and a tap on one takes it. Back goes from the search to the route, then closes.
+// The route as one panel: From and To, each a tap away from a search, and a round key at the right to swap them for
+// the way back. Under it a panel with when to leave: "Now", or a day and time chosen with the picker it opens. At the
+// foot "Default route" when the route was changed on the screen. Searching: what is typed on a keyboard of letters,
+// the stops the planner finds for it (asked a second after the last key), and a tap on one takes it. The picker: the
+// day with keys back and forward, the time with keys of an hour and a quarter, "Now" and "Done". Back goes from the
+// search or the picker to the route, then closes.
+
+static constexpr uint32_t ICON_FROM = 0xF07D9, ICON_TO = 0xF034E, ICON_UP = 0xF005D, ICON_DOWN = 0xF0045,
+                          ICON_LEFT = 0xF0141, ICON_PLUS = 0xF0415, ICON_MINUS = 0xF0374;
 
 class RouteCard : public tessera::Card {
  public:
@@ -854,138 +906,180 @@ class RouteCard : public tessera::Card {
     w_ = c.width;
     h_ = c.height;
     draft_ = plugin_->route(tile_);
-    gap_ = ui::px(8);
-
-    // The route.
-    overview_ = group(c.parent, w_, h_);
-    const int sh = ui::line_height(Font::BODY), nh = ui::line_height(Font::TITLE);
-    from_word_ = ui::label(overview_, Font::BODY, theme::MUTED);
-    to_word_ = ui::label(overview_, Font::BODY, theme::MUTED);
-    from_name_ = ui::label(overview_, Font::TITLE, theme::INK);
-    to_name_ = ui::label(overview_, Font::TITLE, theme::INK);
-    ui::set_text(from_word_, plugin_->text("from_word"));
-    ui::set_text(to_word_, plugin_->text("to_word"));
-    field_h_ = sh + nh + gap_;
-    int y = 0;
-    for (auto [word, name] : {std::pair{from_word_, from_name_}, std::pair{to_word_, to_name_}}) {
-      lv_obj_set_size(word, w_, sh);
-      lv_obj_set_pos(word, 0, y);
-      lv_obj_set_size(name, w_, nh);
-      lv_obj_set_pos(name, 0, y + sh);
-      y += field_h_ + gap_;
-    }
-    keys_y_ = y + gap_;
-    const int kh = std::max(ui::mm(9), ui::line_height(Font::BODY_LARGE) + ui::px(12));
-    const int kw = (w_ - gap_) / 2;
-    swap_ = make_key(overview_, 0, keys_y_, kw, kh, plugin_->text("swap"), theme::RAISED, theme::INK, &swap_label_);
-    reset_ = make_key(overview_, kw + gap_, keys_y_, kw, kh, plugin_->text("default_route"), theme::RAISED, theme::INK,
-                      &reset_label_);
-    key_h_ = kh;
-    note_ = ui::label(overview_, Font::BODY, theme::MUTED);
-    lv_obj_set_size(note_, w_, sh);
-    lv_obj_set_pos(note_, 0, keys_y_ + kh + gap_);
-
-    // The search.
-    search_ = group(c.parent, w_, h_);
-    typed_label_ = ui::label(search_, Font::BODY_LARGE, theme::INK);
-    lv_obj_set_size(typed_label_, w_, ui::line_height(Font::BODY_LARGE));
-    lv_obj_set_pos(typed_label_, 0, 0);
-    const int rh = ui::line_height(Font::BODY_LARGE) + ui::px(6);
-    const int kbh = 4 * kh_small() + 3 * ui::px(4);
-    results_y_ = ui::line_height(Font::BODY_LARGE) + ui::px(6);
-    rows_ = std::max(1, std::min(MAX_RESULTS, (h_ - kbh - results_y_ - ui::px(6)) / rh));
-    row_h_ = rh;
-    for (int i = 0; i < rows_; i++) {
-      results_[i] = ui::label(search_, Font::BODY_LARGE, theme::INK);
-      lv_obj_set_size(results_[i], w_, ui::line_height(Font::BODY_LARGE));
-      lv_obj_set_pos(results_[i], 0, results_y_ + i * rh);
-    }
-    make_keyboard(h_ - kbh);
-    show_search(false);
+    gap_ = ui::px(10);
+    pad_ = ui::px(12);
+    icons_ = ui::covers(ui::icon(ICON_FROM) + ui::icon(ICON_TO) + ui::icon(ICON_CLOCK) + ui::icon(ICON_NEXT) +
+                            ui::icon(ICON_UP) + ui::icon(ICON_DOWN) + ui::icon(ICON_LEFT),
+                        Font::ICON_SMALL);
+    key_h_ = std::max(ui::mm(9), ui::line_height(Font::BODY_LARGE) + ui::px(14));
+    make_overview(c.parent);
+    make_search(c.parent);
+    make_picker(c.parent);
+    show(View::ROUTE);
     paint();
   }
 
   bool on_back() override {
-    if (searching_) {
-      show_search(false);
-      paint();
-      return true;
-    }
-    return false;
+    if (view_ == View::ROUTE) return false;
+    show(View::ROUTE);
+    paint();
+    return true;
   }
 
   void on_tap() override {
     const auto at = tessera::tap_point();
     if (at.x < 0 || at.y < 0) return;
-    if (!searching_) {
-      if (at.y < field_h_) start_search(true);
-      else if (at.y < 2 * field_h_ + gap_) start_search(false);
-      else if (at.y >= keys_y_ && at.y < keys_y_ + key_h_) {
-        if (at.x < w_ / 2) swap();
-        else if (plugin_->changed()) {
-          plugin_->forget_screen_route();
-          draft_ = plugin_->route(tile_);
-        }
-      }
-      paint();
-      return;
-    }
-    // A stop found: take it.
-    if (at.y >= results_y_ && at.y < results_y_ + rows_ * row_h_) {
-      const size_t i = static_cast<size_t>((at.y - results_y_) / row_h_);
-      if (i < plugin_->found().size() && !typed_.empty()) {
-        (editing_from_ ? draft_.from : draft_.to) = plugin_->found()[i];
-        if (draft_.valid()) plugin_->set_screen_route(draft_);
-        show_search(false);
-        paint();
-      }
-      return;
-    }
-    for (const Key &k : keys_) {
-      if (at.x >= k.x && at.x < k.x + k.w && at.y >= k.y && at.y < k.y + k.h) {
-        if (k.ch == '<') {
-          if (!typed_.empty()) typed_.pop_back();
-        } else if (typed_.size() < 30) {
-          typed_ += k.ch;
-        }
-        typed_ms_ = millis();
-        paint();
-        return;
-      }
-    }
+    if (view_ == View::ROUTE) tap_route(at.x, at.y);
+    else if (view_ == View::PICK) tap_picker(at.x, at.y);
+    else tap_search(at.x, at.y);
+    paint();
   }
 
   void on_tick(uint32_t) override {
     // A second after the last key, with two letters or more: ask the planner for the stops.
-    if (searching_ && typed_ != asked_ && typed_.size() >= 2 && millis() - typed_ms_ >= 900) {
+    if (view_ == View::SEARCH && typed_ != asked_ && typed_.size() >= 2 && millis() - typed_ms_ >= 900) {
       asked_ = typed_;
       plugin_->search(typed_);
     }
     paint();
   }
 
-  void on_theme() override { paint(); }
+  void on_theme() override {
+    for (const Panel &p : panels_) ui::set_fill(p.block, Tone::NORMAL, p.fill);
+    for (lv_obj_t *l : divider_) ui::set_fill(l, Tone::NORMAL, theme::LINE);
+    paint();
+  }
 
  private:
+  enum class View : uint8_t { ROUTE, SEARCH, PICK };
   static constexpr int MAX_RESULTS = 5;
   struct Key {
     int x = 0, y = 0, w = 0, h = 0;
     char ch = 0;
   };
+  // A block and the role it is filled with, filled again when the look changes.
+  struct Panel {
+    lv_obj_t *block;
+    theme::Role fill;
+  };
 
-  int kh_small() const { return std::max(ui::mm(7), ui::line_height(Font::BODY_LARGE) + ui::px(8)); }
-
-  lv_obj_t *make_key(lv_obj_t *parent, int x, int y, int w, int h, const std::string &text, theme::Role fill,
-                     theme::Role ink, lv_obj_t **label) {
+  lv_obj_t *panel(lv_obj_t *parent, int x, int y, int w, int h, theme::Role fill, int radius) {
     lv_obj_t *block = ui::block(parent, fill);
     lv_obj_set_pos(block, x, y);
     lv_obj_set_size(block, w, h);
-    *label = ui::label(parent, Font::BODY_LARGE, ink);
-    lv_obj_set_size(*label, w, ui::line_height(Font::BODY_LARGE));
-    lv_obj_set_style_text_align(*label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(*label, x, y + (h - ui::line_height(Font::BODY_LARGE)) / 2);
+    lv_obj_set_style_radius(block, radius, 0);
+    panels_.push_back({block, fill});
+    return block;
+  }
+
+  // A label at (x, y) of a width, in a font and colour.
+  static lv_obj_t *text_at(lv_obj_t *parent, Font font, theme::Role ink, int x, int y, int w,
+                           lv_text_align_t align = LV_TEXT_ALIGN_LEFT) {
+    lv_obj_t *label = ui::label(parent, font, ink);
+    lv_obj_set_size(label, std::max(1, w), ui::line_height(font));
+    lv_obj_set_pos(label, x, y);
+    lv_obj_set_style_text_align(label, align, 0);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+    return label;
+  }
+
+  // A key: a rounded block with words or an icon in its middle.
+  lv_obj_t *make_key(lv_obj_t *parent, int x, int y, int w, int h, const std::string &text, theme::Role fill,
+                     theme::Role ink, lv_obj_t **label, Font font = Font::BODY_LARGE) {
+    lv_obj_t *block = panel(parent, x, y, w, h, fill, std::min(h / 2, ui::px(14)));
+    *label = text_at(parent, font, ink, x, y + (h - ui::line_height(font)) / 2, w, LV_TEXT_ALIGN_CENTER);
     ui::set_text(*label, text);
     return block;
+  }
+
+  // ---- The route ----
+
+  void make_overview(lv_obj_t *parent) {
+    overview_ = group(parent, w_, h_);
+    const int sh = ui::line_height(Font::BODY), nh = ui::line_height(Font::TITLE), ih = ui::line_height(Font::ICON_SMALL);
+    row_h_ = sh + nh + ui::px(16);
+    const int radius = ui::px(16);
+    const int iw = icons_ ? ih + ui::px(10) : 0;
+
+    // From and To in one panel, a line between them, the swap key at the right.
+    route_h_ = 2 * row_h_ + 1;
+    panel(overview_, 0, 0, w_, route_h_, theme::RAISED, radius);
+    swap_d_ = std::max(ui::mm(9), ih + ui::px(18));
+    swap_x_ = w_ - pad_ - swap_d_;
+    const int swap_y = (route_h_ - swap_d_) / 2;
+    panel(overview_, swap_x_, swap_y, swap_d_, swap_d_, theme::TRACK, LV_RADIUS_CIRCLE);
+    swap_icon_ = text_at(overview_, icons_ ? Font::ICON_SMALL : Font::TITLE, theme::ACCENT, swap_x_,
+                         swap_y + (swap_d_ - ui::line_height(icons_ ? Font::ICON_SMALL : Font::TITLE)) / 2, swap_d_,
+                         LV_TEXT_ALIGN_CENTER);
+    lv_label_set_long_mode(swap_icon_, LV_LABEL_LONG_MODE_CLIP);
+    ui::set_text(swap_icon_, icons_ ? ui::icon(ICON_UP) + ui::icon(ICON_DOWN) : "<>");
+    const int tx = pad_ + iw, tw = swap_x_ - ui::px(10) - tx;
+    for (int i = 0; i < 2; i++) {
+      const int y = i * (row_h_ + 1);
+      lv_obj_t *icon = text_at(overview_, Font::ICON_SMALL, i ? theme::ACCENT : theme::MUTED, pad_, y + (row_h_ - ih) / 2, ih);
+      ui::set_text(icon, icons_ ? ui::icon(i ? ICON_TO : ICON_FROM) : "");
+      (i ? to_icon_ : from_icon_) = icon;
+      lv_obj_t *word = text_at(overview_, Font::BODY, theme::MUTED, tx, y + (row_h_ - sh - nh) / 2, tw);
+      ui::set_text(word, plugin_->text(i ? "to_word" : "from_word"));
+      (i ? to_word_ : from_word_) = word;
+      (i ? to_name_ : from_name_) = text_at(overview_, Font::TITLE, theme::INK, tx, y + (row_h_ - sh - nh) / 2 + sh, tw);
+    }
+    lv_obj_t *line = ui::block(overview_, theme::LINE);
+    lv_obj_set_pos(line, tx, row_h_);
+    lv_obj_set_size(line, std::max(1, swap_x_ - ui::px(10) - tx), 1);
+    divider_.push_back(line);
+
+    // When to leave.
+    when_y_ = route_h_ + gap_;
+    panel(overview_, 0, when_y_, w_, row_h_, theme::RAISED, radius);
+    when_icon_ = text_at(overview_, Font::ICON_SMALL, theme::ACCENT, pad_, when_y_ + (row_h_ - ih) / 2, ih);
+    ui::set_text(when_icon_, icons_ ? ui::icon(ICON_CLOCK) : "");
+    const int cw = icons_ ? ih : 0;
+    when_word_ = text_at(overview_, Font::BODY, theme::MUTED, tx, when_y_ + (row_h_ - sh - nh) / 2, w_ - tx - cw - pad_);
+    ui::set_text(when_word_, plugin_->text("when_word"));
+    when_value_ = text_at(overview_, Font::TITLE, theme::INK, tx, when_y_ + (row_h_ - sh - nh) / 2 + sh,
+                          w_ - tx - cw - pad_ - ui::px(6));
+    when_next_ = text_at(overview_, Font::ICON_SMALL, theme::MUTED, w_ - pad_ - cw, when_y_ + (row_h_ - ih) / 2, cw);
+    ui::set_text(when_next_, icons_ ? ui::icon(ICON_NEXT) : "");
+
+    // The default route, and a word on whose route this is.
+    reset_y_ = when_y_ + row_h_ + gap_;
+    reset_ = make_key(overview_, 0, reset_y_, w_, key_h_, plugin_->text("default_route"), theme::TRACK, theme::INK,
+                      &reset_label_);
+    note_ = text_at(overview_, Font::BODY, theme::MUTED, 0, reset_y_ + key_h_ + ui::px(8), w_, LV_TEXT_ALIGN_CENTER);
+  }
+
+  void tap_route(int x, int y) {
+    if (y < route_h_) {
+      if (x >= swap_x_ - ui::px(6)) swap();
+      else start_search(y < row_h_);
+    } else if (y >= when_y_ && y < when_y_ + row_h_) {
+      open_picker();
+    } else if (y >= reset_y_ && y < reset_y_ + key_h_ && plugin_->changed()) {
+      plugin_->forget_screen_route();
+      draft_ = plugin_->route(tile_);
+    }
+  }
+
+  void swap() {
+    std::swap(draft_.from, draft_.to);
+    if (draft_.valid()) plugin_->set_screen_route(draft_);
+  }
+
+  // ---- The search ----
+
+  int kh_small() const { return std::max(ui::mm(7), ui::line_height(Font::BODY_LARGE) + ui::px(8)); }
+
+  void make_search(lv_obj_t *parent) {
+    search_ = group(parent, w_, h_);
+    typed_label_ = text_at(search_, Font::BODY_LARGE, theme::INK, 0, 0, w_);
+    const int rh = ui::line_height(Font::BODY_LARGE) + ui::px(6);
+    const int kbh = 4 * kh_small() + 3 * ui::px(4);
+    results_y_ = ui::line_height(Font::BODY_LARGE) + ui::px(6);
+    rows_ = std::max(1, std::min(MAX_RESULTS, (h_ - kbh - results_y_ - ui::px(6)) / rh));
+    result_h_ = rh;
+    for (int i = 0; i < rows_; i++) results_[i] = text_at(search_, Font::BODY_LARGE, theme::INK, 0, results_y_ + i * rh, w_);
+    make_keyboard(h_ - kbh);
   }
 
   // Three rows of letters (the last with a key to take one back) and a space bar.
@@ -1015,30 +1109,168 @@ class RouteCard : public tessera::Card {
     editing_from_ = from;
     typed_.clear();
     asked_.clear();
-    show_search(true);
+    show(View::SEARCH);
   }
 
-  void swap() {
-    std::swap(draft_.from, draft_.to);
-    if (draft_.valid()) plugin_->set_screen_route(draft_);
+  void tap_search(int x, int y) {
+    // A stop found: take it.
+    if (y >= results_y_ && y < results_y_ + rows_ * result_h_) {
+      const size_t i = static_cast<size_t>((y - results_y_) / result_h_);
+      if (i < plugin_->found().size() && !typed_.empty()) {
+        (editing_from_ ? draft_.from : draft_.to) = plugin_->found()[i];
+        if (draft_.valid()) plugin_->set_screen_route(draft_);
+        show(View::ROUTE);
+      }
+      return;
+    }
+    for (const Key &k : keys_) {
+      if (x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h) {
+        if (k.ch == '<') {
+          if (!typed_.empty()) typed_.pop_back();
+        } else if (typed_.size() < 30) {
+          typed_ += k.ch;
+        }
+        typed_ms_ = millis();
+        return;
+      }
+    }
   }
 
-  void show_search(bool on) {
-    searching_ = on;
-    shown(search_, on);
-    shown(overview_, !on);
+  // ---- The picker: when to leave ----
+
+  enum Pick : uint8_t { DAY_BACK, DAY_ON, HOUR_BACK, QUARTER_BACK, QUARTER_ON, HOUR_ON, NOW, DONE, PICKS };
+
+  void make_picker(lv_obj_t *parent) {
+    picker_ = group(parent, w_, h_);
+    const int sh = ui::line_height(Font::BODY), g = ui::px(8);
+    lv_obj_t *title = text_at(picker_, Font::BODY, theme::MUTED, 0, 0, w_);
+    ui::set_text(title, plugin_->text("leave_at"));
+    lv_obj_t *label = nullptr;
+    const bool minus = ui::covers("−", Font::BODY_LARGE);
+    const std::string m = minus ? "−" : "-";
+
+    // The day: ‹ day ›, on a panel.
+    const int dy = sh + g;
+    panel(picker_, 0, dy, w_, key_h_, theme::RAISED, std::min(key_h_ / 2, ui::px(16)));
+    const Font arrow_font = icons_ ? Font::ICON_SMALL : Font::TITLE;
+    const std::string back = icons_ ? ui::icon(ICON_LEFT) : "<", on = icons_ ? ui::icon(ICON_NEXT) : ">";
+    picks_[DAY_BACK] = {0, dy, key_h_ + ui::px(8), key_h_};
+    picks_[DAY_ON] = {w_ - key_h_ - ui::px(8), dy, key_h_ + ui::px(8), key_h_};
+    day_back_ = text_at(picker_, arrow_font, theme::ACCENT, 0, dy + (key_h_ - ui::line_height(arrow_font)) / 2,
+                        key_h_ + ui::px(8), LV_TEXT_ALIGN_CENTER);
+    day_on_ = text_at(picker_, arrow_font, theme::ACCENT, w_ - key_h_ - ui::px(8),
+                      dy + (key_h_ - ui::line_height(arrow_font)) / 2, key_h_ + ui::px(8), LV_TEXT_ALIGN_CENTER);
+    ui::set_text(day_back_, back);
+    ui::set_text(day_on_, on);
+    day_label_ = text_at(picker_, Font::TITLE, theme::INK, key_h_ + ui::px(8),
+                         dy + (key_h_ - ui::line_height(Font::TITLE)) / 2, w_ - 2 * (key_h_ + ui::px(8)),
+                         LV_TEXT_ALIGN_CENTER);
+
+    // The time, large, between keys of an hour and a quarter back and on.
+    // The clock's own digits when they fit between four keys of a fair width, else the headline.
+    time_font_ = Font::HEADLINE;
+    if (ui::covers("0123456789:", Font::DIGITS) && ui::line_height(Font::DIGITS) <= 2 * key_h_ &&
+        w_ - ui::text_width("00:00", Font::DIGITS) - ui::px(16) - 4 * g >= 4 * ui::px(52))
+      time_font_ = Font::DIGITS;
+    const int ty = dy + key_h_ + gap_;
+    const int th = std::max(key_h_, ui::line_height(time_font_) + ui::px(8));
+    const int tw = ui::text_width("00:00", time_font_) + ui::px(16);
+    const int kw = std::max(ui::px(40), std::min(ui::px(72), (w_ - tw - 4 * g) / 4));
+    const int ky = ty + (th - key_h_) / 2;
+    const std::string faces[4] = {m + plugin_->text("hour_key"), m + "15", "+15", "+" + std::string(plugin_->text("hour_key"))};
+    const int xs[4] = {0, kw + g, w_ - 2 * kw - g, w_ - kw};
+    for (int i = 0; i < 4; i++) {
+      picks_[HOUR_BACK + i] = {xs[i], ky, kw, key_h_};
+      make_key(picker_, xs[i], ky, kw, key_h_, faces[i], theme::RAISED, theme::INK, &label);
+      step_labels_[i] = label;
+    }
+    time_label_ = text_at(picker_, time_font_, theme::INK, 2 * kw + g, ty + (th - ui::line_height(time_font_)) / 2,
+                          w_ - 4 * kw - 2 * g, LV_TEXT_ALIGN_CENTER);
+    lv_label_set_long_mode(time_label_, LV_LABEL_LONG_MODE_CLIP);
+
+    // Now and Done.
+    const int by = std::max(ty + th + gap_, h_ - key_h_);
+    const int half = (w_ - g) / 2;
+    picks_[NOW] = {0, by, half, key_h_};
+    picks_[DONE] = {half + g, by, w_ - half - g, key_h_};
+    make_key(picker_, 0, by, half, key_h_, plugin_->text("now_word"), theme::TRACK, theme::INK, &now_label_);
+    make_key(picker_, half + g, by, w_ - half - g, key_h_, plugin_->text("done"), theme::ACCENT, theme::ON_ACCENT,
+             &done_label_);
+  }
+
+  // The first quarter of an hour from now, at least five minutes away.
+  static uint32_t next_quarter(uint32_t now) { return ((now + 300 + 899) / 900) * 900; }
+
+  void open_picker() {
+    const uint32_t now = tessera::epoch();
+    if (!now) return;  // the clock is not set yet
+    pick_ = plugin_->when() ? plugin_->when() : next_quarter(now);
+    show(View::PICK);
+  }
+
+  void tap_picker(int x, int y) {
+    int hit = -1;
+    for (int i = 0; i < PICKS; i++)
+      if (x >= picks_[i].x && x < picks_[i].x + picks_[i].w && y >= picks_[i].y && y < picks_[i].y + picks_[i].h) hit = i;
+    if (hit < 0) return;
+    const uint32_t now = tessera::epoch();
+    const int32_t steps[] = {-86400, 86400, -3600, -900, 900, 3600};
+    if (hit <= HOUR_ON) {
+      const int64_t next = static_cast<int64_t>(pick_) + steps[hit];
+      // Not before now: back as far as the first quarter from now. At most two weeks ahead (the planner's timetables).
+      const uint32_t first = next_quarter(now);
+      pick_ = static_cast<uint32_t>(std::max<int64_t>(first, std::min<int64_t>(next, now + 14 * 86400)));
+    } else if (hit == NOW) {
+      if (plugin_->when()) plugin_->set_when(tile_, 0);
+      draft_ = plugin_->route(tile_);
+      show(View::ROUTE);
+    } else {
+      plugin_->set_when(tile_, pick_);
+      draft_ = plugin_->route(tile_);
+      show(View::ROUTE);
+    }
+  }
+
+  // ---- Drawing ----
+
+  void show(View view) {
+    view_ = view;
+    shown(overview_, view == View::ROUTE);
+    shown(search_, view == View::SEARCH);
+    shown(picker_, view == View::PICK);
   }
 
   void paint() {
     if (!overview_) return;
-    if (!searching_) {
+    if (view_ == View::ROUTE) {
       ui::set_text(from_name_, draft_.from.name.empty() ? plugin_->text("tap_to_choose") : draft_.from.name);
       ui::set_text(to_name_, draft_.to.name.empty() ? plugin_->text("tap_to_choose") : draft_.to.name);
+      const uint32_t when = plugin_->when();
+      ui::set_text(when_value_, when ? when_text(plugin_, when) : plugin_->text("now_word"));
       shown(reset_, plugin_->changed());
       shown(reset_label_, plugin_->changed());
       ui::set_text(note_, plugin_->text(plugin_->changed() ? "screen_route" : "editor_route"));
-      for (lv_obj_t *l : {from_name_, to_name_, swap_label_, reset_label_}) ui::set_color(l, theme::INK);
-      for (lv_obj_t *l : {from_word_, to_word_, note_}) ui::set_color(l, theme::MUTED);
+      for (lv_obj_t *l : {from_name_, to_name_, when_value_, reset_label_}) ui::set_color(l, theme::INK);
+      for (lv_obj_t *l : {from_word_, to_word_, when_word_, note_, from_icon_, when_next_}) ui::set_color(l, theme::MUTED);
+      for (lv_obj_t *l : {to_icon_, when_icon_, swap_icon_}) ui::set_color(l, theme::ACCENT);
+      return;
+    }
+    if (view_ == View::PICK) {
+      const int32_t days = tessera::days_from_today(pick_);
+      const std::string day = days == 0   ? plugin_->text("today")
+                              : days == 1 ? tessera::days_text(1)
+                                          : tessera::date_text(pick_);
+      ui::set_text(day_label_, day);
+      ui::set_text(time_label_, tessera::clock_text(pick_));
+      ui::set_color(day_label_, theme::INK);
+      ui::set_color(time_label_, theme::INK);
+      // The day back only while that day still has a time after now.
+      const bool back = pick_ >= next_quarter(tessera::epoch()) + 86400;
+      ui::set_color(day_back_, back ? theme::ACCENT : theme::SUBTLE);
+      ui::set_color(day_on_, theme::ACCENT);
+      for (lv_obj_t *l : step_labels_) ui::set_color(l, theme::INK);
+      ui::set_color(now_label_, theme::INK);
+      ui::set_color(done_label_, theme::ON_ACCENT);
       return;
     }
     ui::set_text(typed_label_, std::string(plugin_->text(editing_from_ ? "from_word" : "to_word")) + ": " + typed_ + "_");
@@ -1069,16 +1301,24 @@ class RouteCard : public tessera::Card {
   }
 
   JourneyPlanner *plugin_;
-  int tile_ = -1, w_ = 0, h_ = 0, gap_ = 0, field_h_ = 0, keys_y_ = 0, key_h_ = 0, results_y_ = 0, rows_ = 1,
-      row_h_ = 1;
+  int tile_ = -1, w_ = 0, h_ = 0, gap_ = 0, pad_ = 0, key_h_ = 0, row_h_ = 1, route_h_ = 0, swap_x_ = 0, swap_d_ = 0,
+      when_y_ = 0, reset_y_ = 0, results_y_ = 0, rows_ = 1, result_h_ = 1;
+  View view_ = View::ROUTE;
   Route draft_;
-  bool searching_ = false, editing_from_ = true;
+  bool editing_from_ = true, icons_ = true;
   std::string typed_, asked_;
-  uint32_t typed_ms_ = 0;
+  uint32_t typed_ms_ = 0, pick_ = 0;
+  Font time_font_ = Font::HEADLINE;
   std::vector<Key> keys_;
-  lv_obj_t *overview_{}, *search_{}, *from_word_{}, *to_word_{}, *from_name_{}, *to_name_{}, *swap_{}, *reset_{},
-      *swap_label_{}, *reset_label_{}, *note_{}, *typed_label_{};
-  lv_obj_t *results_[MAX_RESULTS]{};
+  std::vector<Panel> panels_;
+  std::vector<lv_obj_t *> divider_;
+  Key picks_[PICKS];
+  lv_obj_t *overview_{}, *search_{}, *picker_{}, *from_icon_{}, *to_icon_{}, *from_word_{}, *to_word_{}, *from_name_{},
+      *to_name_{}, *swap_icon_{}, *when_icon_{}, *when_word_{}, *when_value_{}, *when_next_{}, *reset_{},
+      *reset_label_{}, *note_{}, *typed_label_{}, *day_back_{}, *day_on_{}, *day_label_{}, *time_label_{},
+      *now_label_{}, *done_label_{};
+  lv_obj_t *step_labels_[4] = {};
+  lv_obj_t *results_[MAX_RESULTS] = {};
 };
 
 void JourneyPlanner::setup() {

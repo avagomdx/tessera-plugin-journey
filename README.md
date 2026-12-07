@@ -55,6 +55,12 @@ Journeys tile on that screen shows it.
   between.
 - When Transitous does not answer, the tile keeps the last journeys it had and says they may be old.
 
+## Planning for later
+
+Tap **Change** on the tile. Under the route is **Leave: Now**; tap it to choose a day and a time. The tile then shows
+the journeys from that moment, with the day and time in blue at its top. **Now** in the picker, or **Default route**,
+goes back to leaving now; so does the time once it has passed.
+
 ## Good to know
 
 - **From** and **To** are stops or stations. For an address, pick the stop nearest to it; the walk at the end is not

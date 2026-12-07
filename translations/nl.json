@@ -22,7 +22,7 @@
     "track": "spoor {track}",
     "gone": "Deze reis is al vertrokken",
     "change_route": "Wijzig",
-    "route_title": "Route",
+    "route_title": "Route en vertrek",
     "from_word": "Van",
     "to_word": "Naar",
     "swap": "Omwisselen",
@@ -39,7 +39,13 @@
     "duration": "{h}u {m}m",
     "too_large": "Deze reis is te lang voor het antwoord van de planner",
     "walking": "Lopen",
-    "wait": "Wacht {t}"
+    "wait": "Wacht {t}",
+    "when_word": "Vertrek",
+    "now_word": "Nu",
+    "today": "Vandaag",
+    "leave_at": "Vertrekken op",
+    "hour_key": "1u",
+    "done": "Klaar"
   },
   "app": {
     "name": "Journey planner",
@@ -55,6 +61,6 @@
     "walk_hint": "Minuten naar de eerste halte: reizen die je niet meer haalt worden weggelaten.",
     "late": "Vertraging tonen",
     "late_hint": "Een reis waarvan het eerste voertuig een minuut of meer later vertrekt, krijgt +2 erbij.",
-    "route_name": "Route wijzigen"
+    "route_name": "Route of vertrektijd wijzigen"
   }
 }

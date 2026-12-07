@@ -1,6 +1,11 @@
 # Changelog
 
 ## 0.4.0 - 2026-12-07
+- Plan for later: "Leave" on the route card opens a picker with the day (back and forward, up to two weeks) and the
+  time (an hour or a quarter back and on), with "Now" and "Done". The tile's head then starts with that day and time
+  in blue, and a journey on another day says which. Once the time has passed, the tile plans from now again.
+- The route card is new: From and To in one panel with a round key to swap them, when to leave in a panel under it,
+  and "Default route" at the foot.
 - Walks are shown, like a ride, with a walking figure in green: on the tile as a chip with its minutes, and in the
   steps with where to and how long. A journey that starts at another stop than From now shows the walk to it.
 - The badge always says how many minutes until you leave, also past an hour (the clock time is already at the left).

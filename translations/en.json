@@ -22,7 +22,7 @@
     "track": "platform {track}",
     "gone": "This journey has left",
     "change_route": "Change",
-    "route_title": "Route",
+    "route_title": "Route and time",
     "from_word": "From",
     "to_word": "To",
     "swap": "Swap",
@@ -39,7 +39,13 @@
     "duration": "{h}h {m}m",
     "too_large": "This journey is too long for the planner's answer",
     "walking": "Walk",
-    "wait": "Wait {t}"
+    "wait": "Wait {t}",
+    "when_word": "Leave",
+    "now_word": "Now",
+    "today": "Today",
+    "leave_at": "Leave at",
+    "hour_key": "1h",
+    "done": "Done"
   },
   "app": {
     "name": "Journey planner",
@@ -55,6 +61,6 @@
     "walk_hint": "Minutes to the first stop: journeys you can no longer make are left out.",
     "late": "Show delays",
     "late_hint": "A journey whose first vehicle runs a minute or more late gets +2 beside it.",
-    "route_name": "Change the route"
+    "route_name": "Change the route or time"
   }
 }
