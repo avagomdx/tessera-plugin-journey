@@ -824,10 +824,23 @@ class JourneysTile : public tessera::Tile {
     lv_obj_set_size(r.badge_text, bw, ui::line_height(Font::BODY));
     lv_obj_set_pos(r.badge_text, width_ - bw, r.y + (th - bh) / 2 + ui::px(2));
 
-    int x = place(r.depart, clock_of(j->departs()), times_, 0, r.y);
+    // On a narrow tile what does not fit beside the badge goes: first the arrival, then the badge.
+    const std::string dep = clock_of(j->departs()), arr = clock_of(j->arrives());
     const Font af = icons_ ? Font::ICON_SMALL : times_;
-    x = place(r.arrow, icons_ ? ui::icon(ICON_ARROW) : "-", af, x + ui::px(6), r.y + (th - ui::line_height(af)) / 2);
-    x = place(r.arrive, clock_of(j->arrives()), times_, x + ui::px(6), r.y);
+    const int dep_w = ui::text_width(dep, times_);
+    const int arr_w = ui::px(12) + ui::text_width(icons_ ? ui::icon(ICON_ARROW) : "-", af) + ui::text_width(arr, times_);
+    const int badge_w = until.empty() ? 0 : bw + ui::px(8);
+    const bool with_arrival = dep_w + arr_w + badge_w <= width_;
+    const bool with_badge = !until.empty() && dep_w + (with_arrival ? arr_w : 0) + badge_w <= width_;
+    shown(r.badge, with_badge);
+    shown(r.badge_text, with_badge);
+    shown(r.arrow, with_arrival);
+    shown(r.arrive, with_arrival);
+    int x = place(r.depart, dep, times_, 0, r.y);
+    if (with_arrival) {
+      x = place(r.arrow, icons_ ? ui::icon(ICON_ARROW) : "-", af, x + ui::px(6), r.y + (th - ui::line_height(af)) / 2);
+      x = place(r.arrive, arr, times_, x + ui::px(6), r.y);
+    }
     const int late = late_ ? late_minutes(*j) : 0;
     x = place(r.late, late ? tessera::format(T(plugin_, "late"), static_cast<long>(late)) : "", Font::BODY, x + ui::px(8),
               r.y + th - ui::line_height(Font::BODY));

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 - 2026-12-08
+- On a narrow tile the times and the minutes until a journey leaves no longer lie over each other: the arrival makes
+  room first, then the badge.
+- New screenshots of the list, the steps and the tile at different sizes.
+
 ## 0.8.1 - 2026-12-08
 - In the list a journey lights up grey when tapped, as a key does, and its steps open a moment later. The journey
   tapped on the tile is no longer marked in pale blue.

@@ -15,7 +15,7 @@ Tessera draws the real tile with its own fonts and layout, so the details differ
 
 | The tile | More journeys (a tap on one) | The steps (a tap in the list) |
 |---|---|---|
-| <img src="docs/screenshots/journeys.png" width="260" alt="Three journeys: times, a walk, bus and train chips, minutes until they leave and how long they take"> | <img src="docs/screenshots/list.png" width="260" alt="A list of nine journeys, one in pale blue, with Earlier at the top and a page key at the foot"> | <img src="docs/screenshots/steps.png" width="260" alt="The steps of a journey: an icon per stop, a walk, a bus, a train and a tram, platforms and transfers"> |
+| <img src="docs/screenshots/journeys.png" width="260" alt="Three journeys: times, a walk, bus and train chips, minutes until they leave and how long they take"> | <img src="docs/screenshots/list.png" width="260" alt="Six journeys filling the page, each on two lines, with Earlier at the top and Later at the foot"> | <img src="docs/screenshots/steps.png" width="260" alt="The steps of a journey: an icon per stop, a walk, a bus, a train and a tram, platforms, and each transfer as a walk and a wait on two lines"> |
 | **Route and time** (a tap on the route at the top) | **When to leave or arrive** | **Searching a stop** (recent stops first) |
 | <img src="docs/screenshots/route.png" width="260" alt="Route card: From and To with a swap key, Arrive Tomorrow 9:00, Default route"> | <img src="docs/screenshots/time.png" width="260" alt="Time picker: Leave or Arrive, the day, the time as four digits beside a key pad, minus and plus 15 and 30"> | <img src="docs/screenshots/search.png" width="260" alt="A keyboard with the four stops chosen last above it"> |
 
@@ -59,7 +59,9 @@ Journeys tile on that screen shows it.
 
 The tile takes any size from 1x1 to the whole page and lays itself out for it: the times as large as three journeys
 allow (up to six journeys on a large tile), a line per journey on a wide and low tile, and icons without line names on
-a narrow one.
+a narrow one (where the arrival makes room for the minutes until it leaves).
+
+<img src="docs/screenshots/sizes.png" width="300" alt="Three tiles: a wide low one with a line per journey, a narrow one with icons only, and a 2x2 one">
 
 ## More journeys
 
