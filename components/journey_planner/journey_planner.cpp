@@ -464,8 +464,9 @@ void JourneyPlanner::on_interval(uint32_t now_ms) {
 
 // "2026-12-07T18:20:00Z": a moment as the planner takes it.
 // Forward: used by the tile and the card, defined after the plugin's methods.
-static std::vector<Journey> journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
-                                                const Route &route, bool every = false);
+static const std::vector<Journey> &journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
+                                                       const Route &route, bool every = false,
+                                                       uint64_t *stamp = nullptr);
 
 static std::string iso_time(uint32_t epoch) {
   const time_t t = static_cast<time_t>(epoch);
@@ -712,13 +713,25 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
 // The journeys of the first answer, then those of each answer after it (the plugin asks for them with the time after
 // the last journey), each answer put into journeys on its own: a journey never takes legs of another answer. Sorted by
 // when they leave, without one that came twice.
-static std::vector<Journey> journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
-                                                const Route &route, bool every) {
-  return plugin->journeys(first, route, every);
+static const std::vector<Journey> &journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
+                                                       const Route &route, bool every, uint64_t *stamp) {
+  return plugin->journeys(first, route, every, stamp);
 }
 
-std::vector<Journey> JourneyPlanner::journeys(const std::vector<Leg> &first, const Route &route, bool every) {
-  if (!route.valid()) return journeys_of(first);
+const std::vector<Journey> &JourneyPlanner::journeys(const std::vector<Leg> &first, const Route &route, bool every,
+                                                     uint64_t *stamp) {
+  if (!route.valid()) {
+    // No route: the first answer's journeys, kept as well.
+    static std::vector<Journey> plain;
+    static uint64_t plain_stamp = ~0ull;
+    const uint64_t st = (static_cast<uint64_t>(first.size()) << 40) ^ (first.empty() ? 0 : first.front().at);
+    if (st != plain_stamp) {
+      plain = journeys_of(first);
+      plain_stamp = st;
+    }
+    if (stamp) *stamp = st;
+    return plain;
+  }
   // The route and the time chosen on the screen (only for the screen's route): another of them is another set.
   const bool own = changed() && route.from.id == screen_.from.id && route.to.id == screen_.to.id;
   const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(own ? when_ : 0) +
@@ -744,7 +757,21 @@ std::vector<Journey> JourneyPlanner::journeys(const std::vector<Leg> &first, con
   h->cache.before = own ? before_wanted_ : 0;
   h->cache.arrive_by = own && arrive() ? when_ : 0;
   h->cache.after_arrive = own && arrive() ? later_wanted_ : 0;
-  return h->cache.journeys(h->first, tessera::epoch(), every);
+  // Made anew only when what they come from changed: the cache's answers, the first journey, what is asked for, or the
+  // minute (journeys that left fall away).
+  const uint32_t now = tessera::epoch();
+  uint64_t st = h->cache.changes();
+  st = st * 1000003u + h->first.size();
+  st = st * 1000003u + (h->first.empty() ? 0 : h->first.front().at + h->first.back().end);
+  st = st * 1000003u + now / 60;
+  st = st * 1000003u + h->cache.arrive_by;
+  const int k = every ? 1 : 0;
+  if (st != h->made_stamp[k]) {
+    h->made[k] = h->cache.journeys(h->first, now, every);
+    h->made_stamp[k] = st;
+  }
+  if (stamp) *stamp = st;
+  return h->made[k];
 }
 
 // ---- The tile ----
@@ -885,7 +912,14 @@ class JourneysTile : public tessera::Tile {
     ui::set_text(head_, head);
     ui::set_color(head_, when ? theme::ACCENT : theme::MUTED);
 
-    journeys_ = journeys_with_later(screen ? plugin_->screen_legs() : own_legs_, plugin_, route);
+    // A copy only when they changed (journeys() keeps them; a copy a second scatters the chip's small memory).
+    uint64_t stamp = 0;
+    const std::vector<Journey> &now_journeys =
+        journeys_with_later(screen ? plugin_->screen_legs() : own_legs_, plugin_, route, false, &stamp);
+    if (stamp != journeys_stamp_ || journeys_.size() != now_journeys.size()) {
+      journeys_ = now_journeys;
+      journeys_stamp_ = stamp;
+    }
     const std::string &wait = screen ? plugin_->screen_wait() : own_wait_;
     const bool stale = screen ? plugin_->screen_stale() : own_stale_;
     // The journeys you can still make: not gone, and not leaving before you could walk to the stop.
@@ -1154,6 +1188,7 @@ class JourneysTile : public tessera::Tile {
   std::string name_, own_wait_;
   std::vector<Leg> own_legs_;
   std::vector<Journey> journeys_;
+  uint64_t journeys_stamp_ = ~0ull;
   std::vector<uint32_t> shown_;
   std::vector<Row> rows_;
   lv_obj_t *head_{}, *change_{}, *change_key_{}, *note_{};
@@ -1377,10 +1412,10 @@ class ListCard : public tessera::Card, public Lit {
     minute_ = now / 60;
     const Route route = plugin_->route(tile_);
     const std::vector<Leg> &first = plugin_->changed() ? plugin_->screen_legs() : own_legs_;
-    std::vector<Journey> all = journeys_with_later(first, plugin_, route, true);
+    const std::vector<Journey> &all = journeys_with_later(first, plugin_, route, true);
     shown_.clear();
-    for (Journey &j : all)
-      if (!now || j.departs() + 30 >= now) shown_.push_back(std::move(j));
+    for (const Journey &j : all)
+      if (!now || j.departs() + 30 >= now) shown_.push_back(j);
     // Open at the page of the journey tapped on the tile.
     if (to_chosen) {
       const uint32_t chosen = plugin_->chosen(tile_);

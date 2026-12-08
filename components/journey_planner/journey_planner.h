@@ -99,7 +99,11 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // someone looks at.
   // `every`: for a time to arrive also every journey that arrives late (the list and the steps); the tile only the
   // first one, at most ten minutes late.
-  std::vector<Journey> journeys(const std::vector<Leg> &first, const Route &route, bool every = false);
+  // Made anew only when something they come from changed (an answer, the first journey, the minute), and kept: the
+  // screens ask every second, and copying every journey each time scatters the chip's small memory. `stamp` (if
+  // given) changes with them, so a screen copies them only then.
+  const std::vector<Journey> &journeys(const std::vector<Leg> &first, const Route &route, bool every = false,
+                                       uint64_t *stamp = nullptr);
   // The list opened the steps of a journey: Back from them goes to the list again.
   bool from_list() const { return from_list_; }
   void set_from_list(bool on) { from_list_ = on; }
@@ -209,6 +213,8 @@ class JourneyPlanner : public Component, public tessera::Plugin {
     std::vector<Leg> first;
     JourneyCache cache;
     uint32_t used_ms = 0;
+    std::vector<Journey> made[2];  // as the tile shows them, and every one (the list, the steps)
+    uint64_t made_stamp[2] = {~0ull, ~0ull};
   };
   std::vector<Held> held_;
   // NS: station codes by name ("?" wanted, "~" being asked, "-" none) and prices by "code|code" (cents; PRICE_WAIT,

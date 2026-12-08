@@ -79,8 +79,13 @@ class JourneyCache {
   int after_arrive = 0;
 
   // The route and time the journeys are for ("from|to|when|mode"); another one starts afresh.
+  // Counts every change of what the journeys are made of (a new answer, a slot gone): the plugin makes them anew only
+  // when it moved on.
+  uint32_t changes() const { return changes_; }
+
   void hold(const std::string &key) {
     if (key == key_) return;
+    changes_++;
     key_ = key;
     slots_.clear();
     flying_ = 0;
@@ -228,6 +233,7 @@ class JourneyCache {
   bool answered(uint32_t id, bool ok, const std::vector<Leg> &legs, uint32_t now_ms) {
     if (!id || id != flying_) return false;
     flying_ = 0;
+    changes_++;
     if (!ok) {
       failed_ms_ = now_ms;
       if (!find(flying_ask_)) slots_.push_back({flying_ask_, {}, now_ms});
@@ -295,6 +301,7 @@ class JourneyCache {
       for (const Journey &j : s.journeys)
         if (j.departs() + 30 >= now) all_gone = false;
       if (all_gone) {
+        changes_++;
         s.journeys.clear();
         s.fetched_ms = now_ms;
       }
@@ -305,6 +312,7 @@ class JourneyCache {
   }
 
   std::string key_;
+  uint32_t changes_ = 0;
   std::vector<Slot> slots_;
   Ask flying_ask_;
   uint32_t flying_ = 0, flying_ms_ = 0, failed_ms_ = 0;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.1 - 2026-12-10
+- Fewer copies in the chip's small memory: the journeys are made anew only when an answer, the first journey or the
+  minute changed, and the tile copies them only then (it copied every journey every second, which could scatter the
+  memory until the screen stopped with "Abort", most often after Later made the list long).
+
 ## 0.15.0 - 2026-12-10
 - Searching a stop starts with the stations: each search also asks the planner for stations only, so "Amersfoort"
   gives Amersfoort Centraal, Vathorst and Schothorst first, then metro and tram stops, then the bus stops; up to twenty,
