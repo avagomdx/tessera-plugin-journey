@@ -28,7 +28,7 @@ struct Route {
 // and its platform, the stop it goes to and its platform there, and when it leaves (expected and planned) and arrives,
 // in seconds since 1970.
 
-// The legs of a planner's answer, from the items the app maps (tessera-plugin.yaml, fetches "trips" and "trips_for").
+// The legs of a planner's answer, from the items the app maps (tessera-plugin.yaml, fetches "trips" and "trips_later").
 std::vector<Leg> legs_of(JsonArrayConst items);
 
 // The plugin: a tile type ("journeys") with the next journeys between two stops, a card ("trip") with the steps of the
@@ -37,7 +37,7 @@ std::vector<Leg> legs_of(JsonArrayConst items);
 // The route: the one chosen in the editor (the tile's options From and To), unless one was chosen on the screen. That
 // one is the screen's, for every Journeys tile on it, kept in the text entity "Journey route" of plugin.yaml so it
 // stays after a restart, until "Default route" on the screen. Its journeys the plugin asks for itself (the fetch
-// "trips_for"), as the editor's route's come to the tile as its data.
+// "trips_later", from now), as the editor's route's come to the tile as its data.
 // Something with a key that lit up when it was tapped, to go back a moment later.
 struct Lit {
   virtual ~Lit() = default;
@@ -223,7 +223,9 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::string ns_error_;  // what the app said when the last NS ask failed; "" after one that worked
   bool ns_asked_station_ = false;
   void pump_ns(uint32_t now_ms);
-  std::vector<Stop> found_;
+  std::vector<Stop> found_, found_all_, found_rail_;
+  uint32_t rail_ask_ = 0;
+  void merge_found();
   std::string search_wait_;
 };
 

@@ -390,14 +390,17 @@ void JourneyPlanner::ask_trips() {
 void JourneyPlanner::pump() {
   const uint32_t now_ms = millis();
   if (trips_due_ && !screen_.valid()) trips_due_ = false;
-  if (trips_due_ && spend(true)) {
+  // Not before the screen knows the time: "now" would be 1970, which the planner refuses.
+  const bool clock_set = when_ || tessera::epoch();
+  if (trips_due_ && clock_set && spend(true)) {
     trips_due_ = false;
     JsonDocument request;
     // A time chosen: the journeys from then on ("trips_later" takes a time); else from now.
-    request["ask"] = !when_ ? "fetch:trips_for" : arrive_ ? "fetch:trips_by" : "fetch:trips_later";
+    // From the time chosen, or from now ("trips_later" with the time now: one fetch for both, Tessera takes eight).
+    request["ask"] = arrive_ ? "fetch:trips_by" : "fetch:trips_later";
     request["data"]["from"] = screen_.from.id;
     request["data"]["to"] = screen_.to.id;
-    if (when_) request["data"]["time"] = iso_time(when_);
+    request["data"]["time"] = iso_time(when_ ? when_ : tessera::epoch());
     trips_ask_ = tessera::send(this, request.as<JsonObjectConst>());
     asked_ms_ = now_ms;
     if (!trips_ask_) wait_ = "failed";
@@ -598,14 +601,40 @@ void JourneyPlanner::pump_ns(uint32_t now_ms) {
   if (!ns_ask_) ns_failed_ms_ = now_ms;
 }
 
+// Two asks a search: the stations (the planner's mode filter) and every stop; found() puts them together.
 void JourneyPlanner::search(const std::string &query) {
   JsonDocument request;
   request["ask"] = "fetch:stop_search";
   request["data"]["q"] = query;
   search_ask_ = spend(true) ? tessera::send(this, request.as<JsonObjectConst>()) : 0;
+  request["ask"] = "fetch:stop_search_rail";
+  rail_ask_ = spend(true) ? tessera::send(this, request.as<JsonObjectConst>()) : 0;
   found_.clear();
+  found_all_.clear();
+  found_rail_.clear();
   search_wait_ = search_ask_ ? "waiting" : "failed";
   version_++;
+}
+
+// The stops found: the stations first (those of the station search, then those of the plain one), then metro and tram
+// stops, then the rest (buses), each group in the planner's own order, a name only once.
+void JourneyPlanner::merge_found() {
+  auto rank = [](const Stop &stop) {
+    if (stop.kind.find("RAIL") != std::string::npos || stop.kind == "LONG_DISTANCE") return 0;
+    if (stop.kind == "SUBWAY" || stop.kind == "METRO" || stop.kind == "TRAM") return 1;
+    return 2;
+  };
+  std::vector<Stop> all = found_rail_;
+  std::vector<Stop> rest = found_all_;
+  std::stable_sort(rest.begin(), rest.end(), [&](const Stop &a, const Stop &b) { return rank(a) < rank(b); });
+  for (Stop &stop : rest) all.push_back(std::move(stop));
+  found_.clear();
+  for (Stop &stop : all) {
+    bool twice = false;
+    for (const Stop &f : found_)
+      if (f.name == stop.name) twice = true;
+    if (!twice && found_.size() < 20) found_.push_back(std::move(stop));
+  }
 }
 
 void JourneyPlanner::on_message(JsonObjectConst m) {
@@ -660,17 +689,19 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
       }
       ns_prices_[ns_asked_] = full >= 0 ? full : lowest >= 0 ? lowest : PRICE_NONE;
     }
-  } else if (re && re == search_ask_) {
-    found_.clear();
+  } else if (re && (re == search_ask_ || re == rail_ask_)) {
+    const bool rail = re == rail_ask_;
+    std::vector<Stop> &into = rail ? found_rail_ : found_all_;
+    into.clear();
     if (ok) {
       for (JsonObjectConst item : m["result"]["items"].as<JsonArrayConst>()) {
         Stop stop{item["id"] | "", item["name"] | "", item["kind"] | ""};
-        if (!stop.id.empty()) found_.push_back(stop);
+        if (!stop.id.empty()) into.push_back(stop);
       }
-      search_wait_ = "";
-    } else {
-      search_wait_ = "failed";
     }
+    // The plain search decides whether the search came or failed; the stations join it when they come.
+    if (!rail) search_wait_ = ok ? "" : "failed";
+    merge_found();
   } else {
     return;
   }
@@ -1141,6 +1172,16 @@ class CardClock {
     tick(tessera::epoch());
     return h_;
   }
+  // In a place of the card's own (the list: above its keys), centred; returns where the space under it starts.
+  int create_at(lv_obj_t *parent, int x, int y, int width) {
+    h_ = 0;
+    label_ = ui::label(parent, Font::BODY, theme::MUTED);
+    lv_obj_set_size(label_, width, ui::line_height(Font::BODY));
+    lv_obj_set_pos(label_, x, y + ui::px(2));
+    lv_obj_set_style_text_align(label_, LV_TEXT_ALIGN_CENTER, 0);
+    tick(tessera::epoch());
+    return y + ui::line_height(Font::BODY) + ui::px(6);
+  }
   int height() const { return h_; }
   void theme() {
     if (label_) ui::set_color(label_, theme::MUTED);
@@ -1178,11 +1219,11 @@ class ListCard : public tessera::Card, public Lit {
     tile_ = c.tile;
     w_ = c.width;
     h_ = c.height;
-    // A strip at the top with the time now at its right, ticking; the rest of the card under it.
-    const int strip = clock_.create(c.parent, c.width);
-    lv_obj_t *parent = group(c.parent, c.width, c.height - strip);
-    lv_obj_set_y(parent, strip);
-    h_ = c.height - strip;
+    lv_obj_t *parent = c.parent;
+    // The narrow column at the right: the time now at its top, under it a page up (or Earlier), at its foot a page down
+    // (or Later). As wide as the time.
+    key_w_ = std::max(ui::line_height(Font::ICON_SMALL) + ui::px(14), ui::text_width("00:00", Font::BODY) + ui::px(8));
+    up_y_ = clock_.create_at(parent, w_ - key_w_, 0, key_w_);
     plugin_->want(MORE);
     plugin_->set_from_list(false);
     icons_ = ui::covers(ui::icon(ICON_BUS) + ui::icon(ICON_TRAIN), Font::ICON_SMALL);
@@ -1193,7 +1234,6 @@ class ListCard : public tessera::Card, public Lit {
     key_ = std::max(ui::mm(9), std::min(row_h_, ui::mm(12)));
     // The keys at the right, in a narrow column every row leaves free: a page up and down (a chevron), or Earlier
     // and Later at the ends (an arrow in the screen's blue).
-    key_w_ = ui::line_height(Font::ICON_SMALL) + ui::px(14);
     room_ = w_ - key_w_ - ui::px(6);
     chip_h_ = ui::line_height(Font::ICON_SMALL);
     // The times as large as two lines leave room for.
@@ -1229,14 +1269,14 @@ class ListCard : public tessera::Card, public Lit {
       }
       r.more = ui::label(parent, Font::BODY, theme::MUTED);
       r.line = ui::block(parent, theme::LINE);
-      lv_obj_set_pos(r.line, ui::px(8), y + row_h_ - 1);
-      lv_obj_set_size(r.line, room_ - ui::px(16), 1);
+      lv_obj_set_pos(r.line, ui::px(4), y + row_h_ - 1);
+      lv_obj_set_size(r.line, room_ - ui::px(8), 1);
     }
     up_ = ui::block(parent, theme::RAISED);
     down_ = ui::block(parent, theme::RAISED);
     lv_obj_set_size(up_, key_w_, key_);
     lv_obj_set_size(down_, key_w_, key_);
-    lv_obj_set_pos(up_, w_ - key_w_, 0);
+    lv_obj_set_pos(up_, w_ - key_w_, up_y_);
     lv_obj_set_pos(down_, w_ - key_w_, h_ - key_);
     lv_obj_set_style_radius(up_, ui::px(12), 0);
     lv_obj_set_style_radius(down_, ui::px(12), 0);
@@ -1265,9 +1305,8 @@ class ListCard : public tessera::Card, public Lit {
 
   void on_tap() override {
     auto at = tessera::tap_point();
-    at.y -= clock_.height();  // under the strip with the time
     if (at.x >= w_ - key_w_) {
-      if (at.y >= 0 && at.y < key_) {
+      if (at.y >= up_y_ && at.y < up_y_ + key_) {
         if (page_ > 0) page_--;
         else if (earlier()) plugin_->want_before(plugin_->wanted_before() + 3);  // three more before the first
       } else if (at.y >= h_ - key_) {
@@ -1382,8 +1421,8 @@ class ListCard : public tessera::Card, public Lit {
       // Every row as wide: the narrow column of keys at the right stays free.
       const int row_w = room_;
       lv_obj_set_width(r.fill, row_w);
-      lv_obj_set_width(r.line, row_w - ui::px(16));
-      const int pad = ui::px(10), right = row_w - pad;
+      lv_obj_set_width(r.line, row_w - ui::px(8));
+      const int pad = ui::px(4), right = row_w - pad;
       const int th = ui::line_height(times_font_);
       const int top = i * row_h_ + (row_h_ - th - ui::px(4) - chip_h_) / 2;
       const int y2 = top + th + ui::px(4);
@@ -1489,7 +1528,7 @@ class ListCard : public tessera::Card, public Lit {
     }
     // Up a page, or Earlier on the first; down a page, or Later on the last.
     const bool up = page_ > 0, down = page_ + 1 < pages();
-    key(up_, up_label_, 0, up ? ICON_CHEVRON_UP : 0, !up && earlier() ? ICON_UP : 0, "^");
+    key(up_, up_label_, up_y_, up ? ICON_CHEVRON_UP : 0, !up && earlier() ? ICON_UP : 0, "^");
     key(down_, down_label_, h_ - key_, down ? ICON_CHEVRON_DOWN : 0,
         !down && plugin_->wanted() < MOST && !shown_.empty() ? ICON_DOWN : 0, "v");
   }
@@ -1498,6 +1537,7 @@ class ListCard : public tessera::Card, public Lit {
   int tile_ = -1, w_ = 0, h_ = 0, row_h_ = 1, key_ = 0, key_w_ = 0, count_ = 1, page_ = 0, room_ = 1, chip_h_ = 1;
   Font times_font_ = Font::BODY_LARGE;
   int pressed_ = -1;  // the row tapped, grey until its steps open
+  int up_y_ = 0;      // where the key at the top starts: under the time
   CardClock clock_;
   std::string opening_title_;
   bool arrows_ = true;
@@ -1539,9 +1579,12 @@ class TripCard : public tessera::Card {
     // Large: times and words in BODY_LARGE, a line as high as an icon.
     line_h_ = std::max(ui::line_height(BIG), ui::line_height(Font::ICON_SMALL)) + ui::px(4);
     key_ = std::max(ui::mm(9), line_h_);
+    // The page keys as the list's: a narrow column at the right with a chevron, only while there is more than a page;
+    // without them the steps take the whole width.
+    key_w_ = ui::line_height(Font::ICON_SMALL) + ui::px(14);
     count_ = std::max(1, std::min(MAX_LINES, height_ / line_h_));
     const int tw = ui::text_width("00:00", BIG) + ui::px(12);
-    text_w_ = std::max(1, width_ - key_ - ui::px(8) - tw);
+    text_w_ = std::max(1, width_ - tw);
     for (int i = 0; i < count_; i++) {
       Line &l = lines_[i];
       const int y = i * line_h_ + (line_h_ - ui::line_height(BIG)) / 2;
@@ -1565,21 +1608,24 @@ class TripCard : public tessera::Card {
     icons_ = ui::covers(ui::icon(ICON_BUS) + ui::icon(ICON_TRAIN), Font::ICON_SMALL);
     up_ = ui::block(parent, theme::RAISED);
     down_ = ui::block(parent, theme::RAISED);
-    lv_obj_set_size(up_, key_, key_);
-    lv_obj_set_size(down_, key_, key_);
-    lv_obj_set_pos(up_, width_ - key_, 0);
-    lv_obj_set_pos(down_, width_ - key_, height_ - key_);
-    up_label_ = ui::label(parent, Font::TITLE, theme::INK);
-    down_label_ = ui::label(parent, Font::TITLE, theme::INK);
-    const bool arrows = ui::covers("▲▼", Font::TITLE);
-    ui::set_text(up_label_, arrows ? "▲" : "^");
-    ui::set_text(down_label_, arrows ? "▼" : "v");
+    lv_obj_set_size(up_, key_w_, key_);
+    lv_obj_set_size(down_, key_w_, key_);
+    lv_obj_set_pos(up_, width_ - key_w_, 0);
+    lv_obj_set_pos(down_, width_ - key_w_, height_ - key_);
+    lv_obj_set_style_radius(up_, ui::px(12), 0);
+    lv_obj_set_style_radius(down_, ui::px(12), 0);
+    const bool chevrons = ui::covers(ui::icon(ICON_CHEVRON_UP) + ui::icon(ICON_CHEVRON_DOWN), Font::ICON_SMALL);
+    const Font kf = chevrons ? Font::ICON_SMALL : Font::TITLE;
+    up_label_ = ui::label(parent, kf, theme::INK);
+    down_label_ = ui::label(parent, kf, theme::INK);
+    ui::set_text(up_label_, chevrons ? ui::icon(ICON_CHEVRON_UP) : "^");
+    ui::set_text(down_label_, chevrons ? ui::icon(ICON_CHEVRON_DOWN) : "v");
     for (lv_obj_t *label : {up_label_, down_label_}) {
-      lv_obj_set_size(label, key_, ui::line_height(Font::TITLE));
+      lv_obj_set_size(label, key_w_, ui::line_height(kf));
       lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     }
-    lv_obj_set_pos(up_label_, width_ - key_, (key_ - ui::line_height(Font::TITLE)) / 2);
-    lv_obj_set_pos(down_label_, width_ - key_, height_ - key_ + (key_ - ui::line_height(Font::TITLE)) / 2);
+    lv_obj_set_pos(up_label_, width_ - key_w_, (key_ - ui::line_height(kf)) / 2);
+    lv_obj_set_pos(down_label_, width_ - key_w_, height_ - key_ + (key_ - ui::line_height(kf)) / 2);
     build();
   }
 
@@ -1597,7 +1643,7 @@ class TripCard : public tessera::Card {
   void on_tap() override {
     auto at = tessera::tap_point();
     at.y -= clock_.height();  // under the strip with the time
-    if (at.x < width_ - key_) return;
+    if (pages() < 2 || at.x < width_ - key_w_) return;
     if (at.y >= 0 && at.y < key_ && page_ > 0) page_--;
     else if (at.y >= height_ - key_ && page_ + 1 < pages()) page_++;
     paint();
@@ -1695,6 +1741,8 @@ class TripCard : public tessera::Card {
 
   void paint() {
     if (!up_) return;
+    // The whole width, but for the column of page keys when there is more than a page.
+    const int text_w = pages() > 1 ? std::max(1, text_w_ - key_w_ - ui::px(6)) : text_w_;
     for (int i = 0; i < count_; i++) {
       const size_t n = static_cast<size_t>(page_ * count_ + i);
       Line &l = lines_[i];
@@ -1741,9 +1789,9 @@ class TripCard : public tessera::Card {
       ui::set_color(l.right, theme::MUTED);
       const int rw = s.right.empty() ? 0 : ui::text_width(s.right, BIG) + ui::px(2);
       lv_obj_set_size(l.right, std::max(1, rw), ui::line_height(BIG));
-      lv_obj_set_x(l.right, text_x_ + text_w_ - rw);
+      lv_obj_set_x(l.right, text_x_ + text_w - rw);
       lv_obj_set_x(l.text, text_x_ + indent);
-      lv_obj_set_width(l.text, std::max(1, text_w_ - indent - (rw ? rw + ui::px(8) : 0)));
+      lv_obj_set_width(l.text, std::max(1, text_w - indent - (rw ? rw + ui::px(8) : 0)));
       ui::set_text(l.text, s.text);
       ui::set_color(l.text, s.quiet && !ride ? theme::MUTED : theme::INK);
     }
@@ -1757,8 +1805,8 @@ class TripCard : public tessera::Card {
   }
 
   JourneyPlanner *plugin_;
-  int tile_ = -1, width_ = 0, height_ = 0, line_h_ = 1, key_ = 0, count_ = 1, page_ = 0, text_x_ = 0, icon_w_ = 0,
-      text_w_ = 1;
+  int tile_ = -1, width_ = 0, height_ = 0, line_h_ = 1, key_ = 0, key_w_ = 0, count_ = 1, page_ = 0, text_x_ = 0,
+      icon_w_ = 0, text_w_ = 1;
   bool icons_ = true;
   CardClock clock_;
   uint32_t version_ = 0;
@@ -1842,7 +1890,7 @@ class RouteCard : public tessera::Card, public Lit {
 
  private:
   enum class View : uint8_t { ROUTE, SEARCH, PICK };
-  static constexpr int MAX_RESULTS = 12;
+  static constexpr int MAX_RESULTS = 20;
   struct Key {
     int x = 0, y = 0, w = 0, h = 0;
     char ch = 0;

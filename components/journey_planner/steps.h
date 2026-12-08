@@ -34,7 +34,9 @@ inline bool transfer_walk(const std::vector<Leg> &legs, size_t i) {
 }
 
 // A train (NS prices only trains: not a metro, a tram or a bus).
-inline bool rail_leg(const Leg &leg) { return leg.mode.find("RAIL") != std::string::npos; }
+inline bool rail_leg(const Leg &leg) {
+  return leg.mode.find("RAIL") != std::string::npos || leg.mode == "LONG_DISTANCE";
+}
 
 // The train parts of a journey, as NS prices them: from where the first train of a run of trains leaves to where the
 // last arrives (the walks and waits of a change between two trains stay inside one part). A bus between two trains

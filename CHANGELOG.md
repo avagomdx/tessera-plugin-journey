@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.0 - 2026-12-10
+- Searching a stop starts with the stations: each search also asks the planner for stations only, so "Amersfoort"
+  gives Amersfoort Centraal, Vathorst and Schothorst first, then metro and tram stops, then the bus stops; up to twenty,
+  each name once.
+- The list of journeys: the time now stands at the top of the narrow column of keys, above the key up, so the journeys
+  start at the top of the card; less room at their left.
+- The steps: the same small chevrons in a narrow column as the list, only while there is more than a page; otherwise the
+  steps take the whole width. The time stays at the top right.
+- The journeys from now are asked with the time now ("trips_later"), so the plugin keeps to Tessera's eight fetches.
+
 ## 0.14.3 - 2026-12-10
 - Fixed: the list of journeys and the steps stayed empty since 0.14.2 (their parts were made in a box that pointed at
   itself, not under the strip with the time).

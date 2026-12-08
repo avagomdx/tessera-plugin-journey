@@ -2,7 +2,7 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.14.3
+version: 0.15.0
 # 0.27: twelve fields per leg (eight before 0.27).
 api: "0.27"
 icon: train
@@ -93,31 +93,9 @@ fetch:
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
       limit: 12
-  # The same as "trips", for the route chosen on the screen: the screen asks it itself, with the two stops.
-  - id: trips_for
-    asked: [from, to]
-    url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&detailedLegs=false&detailedTransfers=false&maxItineraries=1&numItineraries=1
-    every: 2m
-    map:
-      items: "$.itineraries[*].legs[*]"
-      fields:
-        mode: mode
-        line: displayName
-        head: headsign
-        from: from.name
-        track: from.track
-        to: to.name
-        end_track: to.track
-        from_kind: "from.modes[0]"
-        to_kind: "to.modes[0]"
-        at: { path: startTime, as: epoch }
-        plan: { path: scheduledStartTime, as: epoch }
-        end: { path: endTime, as: epoch }
-      limit: 12
-  # Stops whose name matches what was typed on the screen's keyboard.
   - id: stop_search
     asked: [q]
-    url: https://api.transitous.org/api/v1/geocode?text={q}&type=STOP
+    url: https://api.transitous.org/api/v1/geocode?text={q}&type=STOP&numResults=20
     every: 1d
     map:
       items: "$[*]"
@@ -125,9 +103,20 @@ fetch:
         id: id
         name: name
         kind: "modes[0]"
-      limit: 12
-  # The journey after the ones a tile has: the screen asks it with the time after its last journey, and again after
-  # that one, until the tile has four.
+      limit: 20
+  # The same search for stations only (the planner's mode filter): a town's stations come first, even where its many
+  # bus stops fill the plain search.
+  - id: stop_search_rail
+    asked: [q]
+    url: https://api.transitous.org/api/v1/geocode?text={q}&type=STOP&mode=RAIL&numResults=10
+    every: 1d
+    map:
+      items: "$[*]"
+      fields:
+        id: id
+        name: name
+        kind: "modes[0]"
+      limit: 10
   - id: trips_later
     asked: [from, to, time]
     url: https://api.transitous.org/api/v5/plan?fromPlace={from}&toPlace={to}&time={time}&detailedLegs=false&detailedTransfers=false&maxItineraries=1&numItineraries=1
