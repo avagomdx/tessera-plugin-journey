@@ -13,11 +13,11 @@ no key.
 On a 4-inch Guition screen (480 × 480), from Doorn, De Wijngaard to Arnhem, Museum Arnhem. These are illustrations:
 Tessera draws the real tile with its own fonts and layout, so the details differ.
 
-| The tile | The steps (a tap on a journey) | A longer journey: page keys |
+| The tile | More journeys (a tap on one) | The steps (a tap in the list) |
 |---|---|---|
-| <img src="docs/screenshots/journeys.png" width="260" alt="Three journeys with leave and arrive times, lines and transfers"> | <img src="docs/screenshots/steps.png" width="260" alt="The steps of a journey: bus 56, a train, bus 303, with the changes"> | <img src="docs/screenshots/steps-page.png" width="260" alt="Steps with a key at the bottom right for the next page"> |
-| **The route** (a tap on the route at the top) | **Searching a stop** | |
-| <img src="docs/screenshots/route.png" width="260" alt="Route card: From, To, Swap and Default route"> | <img src="docs/screenshots/search.png" width="260" alt="A keyboard with the stops found for UTRECHT C"> | |
+| <img src="docs/screenshots/journeys.png" width="260" alt="Three journeys: times, a walk, bus and train chips, minutes until they leave and how long they take"> | <img src="docs/screenshots/list.png" width="260" alt="A list of nine journeys, one in pale blue, with Earlier at the top and a page key at the foot"> | <img src="docs/screenshots/steps.png" width="260" alt="The steps of a journey: an icon per stop, a walk, a bus, a train and a tram, platforms and transfers"> |
+| **Route and time** (a tap on the route at the top) | **When to leave or arrive** | **Searching a stop** (recent stops first) |
+| <img src="docs/screenshots/route.png" width="260" alt="Route card: From and To with a swap key, Arrive Tomorrow 9:00, Default route"> | <img src="docs/screenshots/time.png" width="260" alt="Time picker: Leave or Arrive, the day, the time as four digits beside a key pad, minus and plus 15 and 30"> | <img src="docs/screenshots/search.png" width="260" alt="A keyboard with the four stops chosen last above it"> |
 
 ## Set up
 
