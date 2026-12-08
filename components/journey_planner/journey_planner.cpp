@@ -1234,6 +1234,78 @@ class CardClock {
   uint32_t minute_ = 0;
 };
 
+// A scroll bar as a phone has one, for the list and the steps (Tessera does not scroll): a narrow rounded track with a
+// key at each end (a chevron for a page; at the ends of the list a blue arrow for Earlier and Later) and between them
+// a thumb as long as a page's share, where the page is. A tap on an end goes a page (or Earlier, Later); a tap on the
+// track goes to the page there.
+class Rail {
+ public:
+  void create(lv_obj_t *parent, int x, int y, int w, int h) {
+    x_ = x;
+    y_ = y;
+    w_ = w;
+    h_ = h;
+    end_ = std::min(h / 3, w + ui::px(14));
+    track_ = ui::block(parent, theme::TRACK);
+    lv_obj_set_pos(track_, x, y);
+    lv_obj_set_size(track_, w, h);
+    lv_obj_set_style_radius(track_, w / 2, 0);
+    thumb_ = ui::block(parent, theme::SUBTLE);
+    lv_obj_set_style_radius(thumb_, ui::px(4), 0);
+    icons_ = ui::covers(ui::icon(ICON_CHEVRON_UP) + ui::icon(ICON_CHEVRON_DOWN) + ui::icon(ICON_UP) + ui::icon(ICON_DOWN),
+                        Font::ICON_SMALL);
+    const Font f = icons_ ? Font::ICON_SMALL : Font::TITLE;
+    for (lv_obj_t **end : {&top_, &bottom_}) {
+      *end = ui::label(parent, f, theme::INK);
+      lv_obj_set_size(*end, w, ui::line_height(f));
+      lv_obj_set_style_text_align(*end, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    lv_obj_set_pos(top_, x, y + (end_ - ui::line_height(f)) / 2);
+    lv_obj_set_pos(bottom_, x, y + h - end_ + (end_ - ui::line_height(f)) / 2);
+  }
+
+  // `top`, `bottom`: the icon at each end (0 for none); `accent`: in the screen's blue (Earlier, Later).
+  void set(bool visible, int page, int pages, uint32_t top, bool top_accent, uint32_t bottom, bool bottom_accent) {
+    for (lv_obj_t *o : {track_, thumb_, top_, bottom_}) shown(o, visible);
+    if (!visible) return;
+    const int area_y = y_ + end_, area_h = std::max(1, h_ - 2 * end_);
+    pages = std::max(1, pages);
+    const int th = std::max(ui::px(18), area_h / pages);
+    const int ty = area_y + (pages > 1 ? (area_h - th) * page / (pages - 1) : 0);
+    const int tw = std::max(ui::px(4), w_ / 3);
+    lv_obj_set_pos(thumb_, x_ + (w_ - tw) / 2, ty);
+    lv_obj_set_size(thumb_, tw, th);
+    end(top_, top, top_accent, "^");
+    end(bottom_, bottom, bottom_accent, "v");
+  }
+
+  // A tap at height y: -1 the top end, 1 the bottom end, else 0 and `page` the page under the finger.
+  int hit(int y, int pages, int *page) const {
+    if (y < y_ + end_) return -1;
+    if (y >= y_ + h_ - end_) return 1;
+    const int area_h = std::max(1, h_ - 2 * end_);
+    *page = std::max(0, std::min(pages - 1, (y - y_ - end_) * std::max(1, pages) / area_h));
+    return 0;
+  }
+  bool contains(int x) const { return x >= x_ - ui::px(6); }
+
+  void theme() {
+    if (!track_) return;
+    ui::set_fill(track_, Tone::NORMAL, theme::TRACK);
+    ui::set_fill(thumb_, Tone::NORMAL, theme::SUBTLE);
+  }
+
+ private:
+  void end(lv_obj_t *label, uint32_t icon, bool accent, const char *plain) {
+    ui::set_text(label, !icon ? std::string() : icons_ ? ui::icon(icon) : std::string(plain));
+    ui::set_color(label, accent ? theme::ACCENT : theme::INK);
+  }
+
+  lv_obj_t *track_{}, *thumb_{}, *top_{}, *bottom_{};
+  int x_ = 0, y_ = 0, w_ = 1, h_ = 1, end_ = 1;
+  bool icons_ = true;
+};
+
 // ---- The card "list": more journeys ----
 //
 // The tile shows three or four journeys; a tap on one opens this list of up to ten, one line each: when it leaves and
@@ -1278,6 +1350,11 @@ class ListCard : public tessera::Card, public Lit {
         times_font_ = f;
         break;
       }
+    // The journeys on one rounded panel, as a phone's list: lines between them that leave its edges free.
+    panel_ = ui::block(parent, theme::RAISED);
+    lv_obj_set_pos(panel_, 0, 0);
+    lv_obj_set_size(panel_, room_, h_);
+    lv_obj_set_style_radius(panel_, ui::px(16), 0);
     for (int i = 0; i < count_; i++) {
       Row &r = rows_[i];
       const int y = i * row_h_;
@@ -1304,22 +1381,10 @@ class ListCard : public tessera::Card, public Lit {
       }
       r.more = ui::label(parent, Font::BODY, theme::MUTED);
       r.line = ui::block(parent, theme::LINE);
-      lv_obj_set_pos(r.line, ui::px(4), y + row_h_ - 1);
-      lv_obj_set_size(r.line, room_ - ui::px(8), 1);
+      lv_obj_set_pos(r.line, ui::px(12), y + row_h_ - 1);
+      lv_obj_set_size(r.line, room_ - ui::px(24), 1);
     }
-    up_ = ui::block(parent, theme::RAISED);
-    down_ = ui::block(parent, theme::RAISED);
-    lv_obj_set_size(up_, key_w_, key_);
-    lv_obj_set_size(down_, key_w_, key_);
-    lv_obj_set_pos(up_, w_ - key_w_, up_y_);
-    lv_obj_set_pos(down_, w_ - key_w_, h_ - key_);
-    lv_obj_set_style_radius(up_, ui::px(12), 0);
-    lv_obj_set_style_radius(down_, ui::px(12), 0);
-    up_label_ = ui::label(parent, Font::ICON_SMALL, theme::INK);
-    down_label_ = ui::label(parent, Font::ICON_SMALL, theme::INK);
-    arrows_ = ui::covers(ui::icon(ICON_CHEVRON_UP) + ui::icon(ICON_CHEVRON_DOWN) + ui::icon(ICON_UP) + ui::icon(ICON_DOWN),
-                         Font::ICON_SMALL);
-    for (lv_obj_t *label : {up_label_, down_label_}) lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    rail_.create(parent, w_ - key_w_ + ui::px(6), up_y_, key_w_ - ui::px(12), h_ - up_y_);
     note_ = ui::label(parent, Font::BODY_LARGE, theme::MUTED);
     lv_obj_set_pos(note_, ui::px(8), (row_h_ - ui::line_height(Font::BODY_LARGE)) / 2);
     lv_obj_set_size(note_, room_ - ui::px(16), ui::line_height(Font::BODY_LARGE));
@@ -1341,12 +1406,16 @@ class ListCard : public tessera::Card, public Lit {
   void on_tap() override {
     auto at = tessera::tap_point();
     if (at.x >= w_ - key_w_) {
-      if (at.y >= up_y_ && at.y < up_y_ + key_) {
+      int page = page_;
+      const int end = at.y >= up_y_ ? rail_.hit(at.y, pages(), &page) : 2;
+      if (end == -1) {
         if (page_ > 0) page_--;
         else if (earlier()) plugin_->want_before(plugin_->wanted_before() + 3);  // three more before the first
-      } else if (at.y >= h_ - key_) {
+      } else if (end == 1) {
         if (page_ + 1 < pages()) page_++;
         else if (plugin_->wanted() < MOST) plugin_->want(std::min(MOST, plugin_->wanted() + 5));  // five more after
+      } else if (end == 0) {
+        page_ = page;
       }
       paint();
       return;
@@ -1374,6 +1443,8 @@ class ListCard : public tessera::Card, public Lit {
 
   void on_theme() override {
     clock_.theme();
+    rail_.theme();
+    ui::set_fill(panel_, Tone::NORMAL, theme::RAISED);
     paint();
   }
 
@@ -1387,19 +1458,6 @@ class ListCard : public tessera::Card, public Lit {
   }
 
   // A key at the right: a page up or down (an arrow), or a word at the end of the list (Earlier, Later); hidden for none.
-  // A key at the right: a page (a chevron) or the end of the list (an arrow in blue: Earlier, Later); hidden for none.
-  void key(lv_obj_t *block, lv_obj_t *label, int y, uint32_t page_icon, uint32_t end_icon, const char *fallback) {
-    const bool show = page_icon || end_icon;
-    shown(block, show);
-    shown(label, show);
-    if (!show) return;
-    const Font f = arrows_ ? Font::ICON_SMALL : Font::TITLE;
-    ui::set_font(label, f);
-    ui::set_text(label, arrows_ ? ui::icon(page_icon ? page_icon : end_icon) : std::string(fallback));
-    ui::set_color(label, page_icon ? theme::INK : theme::ACCENT);
-    lv_obj_set_size(label, key_w_, ui::line_height(f));
-    lv_obj_set_pos(label, w_ - key_w_, y + (key_ - ui::line_height(f)) / 2);
-  }
   struct Row {
     lv_obj_t *fill{}, *times{}, *badge{}, *badge_text{}, *clock{}, *duration{}, *price{}, *more{}, *line{};
     lv_obj_t *chips[MAX_MARKS] = {}, *icons[MAX_MARKS] = {}, *names[MAX_MARKS] = {}, *next[MAX_MARKS] = {};
@@ -1429,7 +1487,7 @@ class ListCard : public tessera::Card, public Lit {
   int pages() const { return std::max(1, static_cast<int>((shown_.size() + count_ - 1) / count_)); }
 
   void paint() {
-    if (!up_) return;
+    if (!panel_) return;
     const std::string &wait = plugin_->changed() ? plugin_->screen_wait() : std::string();
     ui::set_text(note_, shown_.empty() ? T(plugin_, !wait.empty() ? (wait == "failed" ? "failed" : "waiting") : "none")
                                        : "");
@@ -1456,8 +1514,8 @@ class ListCard : public tessera::Card, public Lit {
       // Every row as wide: the narrow column of keys at the right stays free.
       const int row_w = room_;
       lv_obj_set_width(r.fill, row_w);
-      lv_obj_set_width(r.line, row_w - ui::px(8));
-      const int pad = ui::px(4), right = row_w - pad;
+      lv_obj_set_width(r.line, row_w - ui::px(24));
+      const int pad = ui::px(12), right = row_w - pad;
       const int th = ui::line_height(times_font_);
       const int top = i * row_h_ + (row_h_ - th - ui::px(4) - chip_h_) / 2;
       const int y2 = top + th + ui::px(4);
@@ -1479,7 +1537,7 @@ class ListCard : public tessera::Card, public Lit {
         lv_obj_set_size(r.badge, bw, bh);
         lv_obj_set_pos(r.badge, right - bw, top + (th - bh) / 2);
         lv_obj_set_style_radius(r.badge, bh / 2, 0);
-        ui::set_fill(r.badge, Tone::NORMAL, first ? theme::ACCENT : theme::RAISED);
+        ui::set_fill(r.badge, Tone::NORMAL, first ? theme::ACCENT : theme::TRACK);
         ui::set_text(r.badge_text, until);
         ui::set_color(r.badge_text, first ? theme::ON_ACCENT : theme::INK);
         lv_obj_set_size(r.badge_text, bw, ui::line_height(Font::BODY));
@@ -1527,7 +1585,7 @@ class ListCard : public tessera::Card, public Lit {
         lv_obj_set_size(r.chips[k], w, chip_h_);
         lv_obj_set_pos(r.chips[k], x, y2);
         lv_obj_set_style_radius(r.chips[k], chip_h_ / 2, 0);
-        ui::set_fill(r.chips[k], Tone::NORMAL, theme::RAISED);
+        ui::set_fill(r.chips[k], Tone::NORMAL, theme::TRACK);  // on the panel: a shade of its own
         shown(r.chips[k], true);
         if (!icon.empty()) {
           ui::set_text(r.icons[k], icon);
@@ -1561,11 +1619,11 @@ class ListCard : public tessera::Card, public Lit {
       lv_obj_set_size(r.more, std::max(1, ui::text_width("+9", Font::BODY) + ui::px(4)), ui::line_height(Font::BODY));
       lv_obj_set_pos(r.more, x + ui::px(4), y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
     }
-    // Up a page, or Earlier on the first; down a page, or Later on the last.
+    // The scroll bar: up a page, or Earlier on the first; down a page, or Later on the last.
     const bool up = page_ > 0, down = page_ + 1 < pages();
-    key(up_, up_label_, up_y_, up ? ICON_CHEVRON_UP : 0, !up && earlier() ? ICON_UP : 0, "^");
-    key(down_, down_label_, h_ - key_, down ? ICON_CHEVRON_DOWN : 0,
-        !down && plugin_->wanted() < MOST && !shown_.empty() ? ICON_DOWN : 0, "v");
+    const bool later = !down && plugin_->wanted() < MOST && !shown_.empty();
+    rail_.set(true, page_, pages(), up ? ICON_CHEVRON_UP : earlier() ? ICON_UP : 0, !up, down ? ICON_CHEVRON_DOWN : later ? ICON_DOWN : 0,
+              !down);
   }
 
   JourneyPlanner *plugin_;
@@ -1581,7 +1639,8 @@ class ListCard : public tessera::Card, public Lit {
   std::vector<Leg> own_legs_;
   std::vector<Journey> shown_;
   Row rows_[MAX_ROWS];
-  lv_obj_t *up_{}, *down_{}, *up_label_{}, *down_label_{}, *note_{};
+  lv_obj_t *panel_{}, *note_{};
+  Rail rail_;
 };
 
 // ---- The card "trip": the steps of one journey ----
@@ -1618,8 +1677,14 @@ class TripCard : public tessera::Card {
     // without them the steps take the whole width.
     key_w_ = ui::line_height(Font::ICON_SMALL) + ui::px(14);
     count_ = std::max(1, std::min(MAX_LINES, height_ / line_h_));
+    // The steps on one rounded panel, as a phone's list, their text a little in from its edges.
+    inset_ = ui::px(10);
+    panel_ = ui::block(parent, theme::RAISED);
+    lv_obj_set_pos(panel_, 0, 0);
+    lv_obj_set_size(panel_, width_, height_);
+    lv_obj_set_style_radius(panel_, ui::px(16), 0);
     const int tw = ui::text_width("00:00", BIG) + ui::px(12);
-    text_w_ = std::max(1, width_ - tw);
+    text_w_ = std::max(1, width_ - tw - 2 * inset_);
     for (int i = 0; i < count_; i++) {
       Line &l = lines_[i];
       const int y = i * line_h_ + (line_h_ - ui::line_height(BIG)) / 2;
@@ -1627,40 +1692,21 @@ class TripCard : public tessera::Card {
       l.text = ui::label(parent, BIG, theme::INK);
       l.right = ui::label(parent, BIG, theme::MUTED);
       lv_obj_set_size(l.time, tw, ui::line_height(BIG));
-      lv_obj_set_pos(l.time, 0, y);
+      lv_obj_set_pos(l.time, inset_, y);
       lv_obj_set_size(l.text, text_w_, ui::line_height(BIG));
-      lv_obj_set_pos(l.text, tw, y);
+      lv_obj_set_pos(l.text, inset_ + tw, y);
       lv_label_set_long_mode(l.text, LV_LABEL_LONG_MODE_DOTS);
       lv_obj_set_style_text_align(l.right, LV_TEXT_ALIGN_RIGHT, 0);
       lv_obj_set_pos(l.right, 0, y);
       l.icon = ui::label(parent, Font::ICON_SMALL, theme::MARK_BLUE);
       l.sign.create(parent);
       lv_obj_set_size(l.icon, ui::line_height(Font::ICON_SMALL) + ui::px(4), ui::line_height(Font::ICON_SMALL));
-      lv_obj_set_pos(l.icon, tw, i * line_h_ + (line_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
+      lv_obj_set_pos(l.icon, inset_ + tw, i * line_h_ + (line_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
     }
-    text_x_ = tw;
+    text_x_ = inset_ + tw;
     icon_w_ = ui::line_height(Font::ICON_SMALL) + ui::px(8);
     icons_ = ui::covers(ui::icon(ICON_BUS) + ui::icon(ICON_TRAIN), Font::ICON_SMALL);
-    up_ = ui::block(parent, theme::RAISED);
-    down_ = ui::block(parent, theme::RAISED);
-    lv_obj_set_size(up_, key_w_, key_);
-    lv_obj_set_size(down_, key_w_, key_);
-    lv_obj_set_pos(up_, width_ - key_w_, 0);
-    lv_obj_set_pos(down_, width_ - key_w_, height_ - key_);
-    lv_obj_set_style_radius(up_, ui::px(12), 0);
-    lv_obj_set_style_radius(down_, ui::px(12), 0);
-    const bool chevrons = ui::covers(ui::icon(ICON_CHEVRON_UP) + ui::icon(ICON_CHEVRON_DOWN), Font::ICON_SMALL);
-    const Font kf = chevrons ? Font::ICON_SMALL : Font::TITLE;
-    up_label_ = ui::label(parent, kf, theme::INK);
-    down_label_ = ui::label(parent, kf, theme::INK);
-    ui::set_text(up_label_, chevrons ? ui::icon(ICON_CHEVRON_UP) : "^");
-    ui::set_text(down_label_, chevrons ? ui::icon(ICON_CHEVRON_DOWN) : "v");
-    for (lv_obj_t *label : {up_label_, down_label_}) {
-      lv_obj_set_size(label, key_w_, ui::line_height(kf));
-      lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    }
-    lv_obj_set_pos(up_label_, width_ - key_w_, (key_ - ui::line_height(kf)) / 2);
-    lv_obj_set_pos(down_label_, width_ - key_w_, height_ - key_ + (key_ - ui::line_height(kf)) / 2);
+    rail_.create(parent, width_ - key_w_ + ui::px(6), 0, key_w_ - ui::px(12), height_);
     build();
   }
 
@@ -1679,13 +1725,18 @@ class TripCard : public tessera::Card {
     auto at = tessera::tap_point();
     at.y -= clock_.height();  // under the strip with the time
     if (pages() < 2 || at.x < width_ - key_w_) return;
-    if (at.y >= 0 && at.y < key_ && page_ > 0) page_--;
-    else if (at.y >= height_ - key_ && page_ + 1 < pages()) page_++;
+    int page = page_;
+    const int end = rail_.hit(at.y, pages(), &page);
+    if (end == -1 && page_ > 0) page_--;
+    else if (end == 1 && page_ + 1 < pages()) page_++;
+    else if (end == 0) page_ = page;
     paint();
   }
 
   void on_theme() override {
     clock_.theme();
+    rail_.theme();
+    ui::set_fill(panel_, Tone::NORMAL, theme::RAISED);
     paint();
   }
 
@@ -1775,9 +1826,11 @@ class TripCard : public tessera::Card {
   int pages() const { return std::max(1, static_cast<int>((steps_.size() + count_ - 1) / count_)); }
 
   void paint() {
-    if (!up_) return;
-    // The whole width, but for the column of page keys when there is more than a page.
-    const int text_w = pages() > 1 ? std::max(1, text_w_ - key_w_ - ui::px(6)) : text_w_;
+    if (!panel_) return;
+    // The whole width, but for the scroll bar when there is more than a page.
+    const bool paged = pages() > 1;
+    const int text_w = paged ? std::max(1, text_w_ - key_w_ - ui::px(2)) : text_w_;
+    lv_obj_set_width(panel_, paged ? width_ - key_w_ - ui::px(2) : width_);
     for (int i = 0; i < count_; i++) {
       const size_t n = static_cast<size_t>(page_ * count_ + i);
       Line &l = lines_[i];
@@ -1830,13 +1883,8 @@ class TripCard : public tessera::Card {
       ui::set_text(l.text, s.text);
       ui::set_color(l.text, s.quiet && !ride ? theme::MUTED : theme::INK);
     }
-    const bool up = page_ > 0, down = page_ + 1 < pages();
-    shown(up_, up);
-    shown(up_label_, up);
-    shown(down_, down);
-    shown(down_label_, down);
-    ui::set_color(up_label_, theme::INK);
-    ui::set_color(down_label_, theme::INK);
+    rail_.set(paged, page_, pages(), page_ > 0 ? ICON_CHEVRON_UP : 0, false,
+              page_ + 1 < pages() ? ICON_CHEVRON_DOWN : 0, false);
   }
 
   JourneyPlanner *plugin_;
@@ -1848,7 +1896,9 @@ class TripCard : public tessera::Card {
   std::vector<Leg> own_legs_;
   std::vector<Step> steps_;
   Line lines_[MAX_LINES];
-  lv_obj_t *up_{}, *down_{}, *up_label_{}, *down_label_{};
+  lv_obj_t *panel_{};
+  Rail rail_;
+  int inset_ = 0;
 };
 
 // ---- The card "route": change the route and when to leave, on the screen ----

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0 - 2026-12-10
+- A scroll bar as a phone has one, the same in the list and the steps: a narrow rounded track with a key at each end (a
+  chevron for a page; at the ends of the list a blue arrow for Earlier and Later) and a thumb that shows where the page
+  is and how much there is. A tap on the track goes to the page there. In the steps only while there is more than a
+  page.
+- The journeys and the steps each on one rounded panel, with lines between them that leave its edges free, as a
+  phone's list; the vehicle chips in a shade of their own on it.
+
 ## 0.15.1 - 2026-12-10
 - Fewer copies in the chip's small memory: the journeys are made anew only when an answer, the first journey or the
   minute changed, and the tile copies them only then (it copied every journey every second, which could scatter the
