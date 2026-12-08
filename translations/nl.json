@@ -76,7 +76,9 @@
     "ns_connected": "NS-prijzen: verbonden",
     "ns_status_failed": "NS-prijzen: geen verbinding ({why})",
     "hide_keys": "Verberg",
-    "show_keys": "Toetsenbord"
+    "show_keys": "Toetsenbord",
+    "walk_to": "Lopen naar {stop}",
+    "towards": "{line} richting {head}"
   },
   "app": {
     "name": "Reisplanner",

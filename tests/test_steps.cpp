@@ -23,6 +23,8 @@ int main(int argc, char **argv) {
   deserializeJson(doc, text.str());
   StepWords w;
   w.walk = "Lopen";
+  w.walk_to = "Lopen naar {stop}";
+  w.towards = "{line} richting {head}";
   w.track = "spoor {track}";
   w.bay = "halte {track}";
   w.depart_track = "Vertrekt van spoor {track}";

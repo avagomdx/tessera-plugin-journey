@@ -76,7 +76,9 @@
     "ns_connected": "NS-Preise: verbunden",
     "ns_status_failed": "NS-Preise: keine Verbindung ({why})",
     "hide_keys": "Ausblenden",
-    "show_keys": "Tastatur"
+    "show_keys": "Tastatur",
+    "walk_to": "Fußweg nach {stop}",
+    "towards": "{line} Richtung {head}"
   },
   "app": {
     "name": "Reiseplaner",

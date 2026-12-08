@@ -76,7 +76,9 @@
     "ns_connected": "Precios NS: conectado",
     "ns_status_failed": "Precios NS: sin conexión ({why})",
     "hide_keys": "Ocultar",
-    "show_keys": "Teclado"
+    "show_keys": "Teclado",
+    "walk_to": "A pie hasta {stop}",
+    "towards": "{line} dirección {head}"
   },
   "app": {
     "name": "Planificador de viajes",

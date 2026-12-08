@@ -1578,6 +1578,8 @@ class TripCard : public tessera::Card {
       // As a route planner app lays it out (steps.h): rides and real walks, one line per transfer, a stop said once.
       StepWords w;
       w.walk = T(plugin_, "walking");
+      w.walk_to = T(plugin_, "walk_to");
+      w.towards = T(plugin_, "towards");
       w.track = T(plugin_, "track");
       w.bay = T(plugin_, "bay");
       w.depart_track = T(plugin_, "depart_track");

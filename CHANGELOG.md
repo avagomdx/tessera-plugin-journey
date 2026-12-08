@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.2 - 2026-12-10
+- A stop where a bus arrives or leaves has the bus's icon, also at a station (the planner gives a station's bus stop
+  the train's kinds first, so "Amersfoort, Centraal Station" looked like the train station). The end of a walk keeps
+  the kind the planner says.
+- A ride says where it heads in words, "82 towards Amersfoort CS", and a walk "Walk to Doorn, Centrum": with a dash
+  the direction read as a stop.
+
 ## 0.13.1 - 2026-12-09
 - The NS price as NS's own API definition has it: the v2 price answers with one price under "payload"
   (totalPriceInCents, travelClass, travelDiscount), asked for second class as travelClass=2.

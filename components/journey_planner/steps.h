@@ -65,6 +65,8 @@ inline bool only_rail(const std::vector<Leg> &legs) {
 // The words and formats the steps need, from the plugin (its translations, the screen's clock).
 struct StepWords {
   std::string walk;          // "Walk"
+  std::string walk_to;       // "Walk to {stop}"
+  std::string towards;       // "{line} towards {head}"
   std::string track;         // "platform {track}" (a train's)
   std::string bay;           // "stop {track}" (a bus's or a tram's letter or number at a station)
   std::string depart_track;  // "Departs from platform {track}"
@@ -104,9 +106,10 @@ inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords 
     return track.empty() ? stop : stop + "  " + w.fill(rail(leg) ? w.track : w.bay, "track", track);
   };
 
-  // What kind a stop is: what the planner says, else the vehicle that leaves or arrives there.
-  auto kind_from = [](const Leg &leg) { return !leg.from_kind.empty() ? leg.from_kind : leg.walk() ? "" : leg.mode; };
-  auto kind_to = [](const Leg &leg) { return !leg.to_kind.empty() ? leg.to_kind : leg.walk() ? "" : leg.mode; };
+  // What kind a stop is: the vehicle that leaves or arrives there (a bus stop at a station is the bus's, though the
+  // planner gives the station's kinds first); for the end of a walk what the planner says the stop is.
+  auto kind_from = [](const Leg &leg) -> std::string { return leg.walk() ? leg.from_kind : leg.mode; };
+  auto kind_to = [](const Leg &leg) -> std::string { return leg.walk() ? leg.to_kind : leg.mode; };
 
   for (size_t p = 0; p < parts.size(); p++) {
     const Leg &leg = legs[parts[p]];
@@ -124,11 +127,13 @@ inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords 
       out.push_back({leg.at, with_track(leg.from, leg.track, leg), false, -1, "", kind_from(leg)});
     }
     // The ride or the walk, and how long it takes.
+    // "82 towards Amersfoort CS", "Walk to Doorn, Centrum": where it heads, said as such (a dash read as a stop).
     std::string ride = leg.walk() ? w.walk : w.name(leg);
     if (leg.walk()) {
-      if (!leg.to.empty()) ride += w.arrow + leg.to;
+      if (!leg.to.empty()) ride = w.fill(w.walk_to, "stop", leg.to);
     } else if (!leg.head.empty()) {
-      ride += w.arrow + leg.head;
+      ride = w.fill(w.towards, "line", ride);
+      ride = w.fill(ride, "head", leg.head);
     }
     out.push_back({0, ride, true, static_cast<int>(parts[p]), w.duration(leg.end > leg.at ? leg.end - leg.at : 0)});
     // Where it arrives, with its platform.

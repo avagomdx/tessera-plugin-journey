@@ -76,7 +76,9 @@
     "ns_connected": "NS prices: connected",
     "ns_status_failed": "NS prices: no connection ({why})",
     "hide_keys": "Hide keys",
-    "show_keys": "Keyboard"
+    "show_keys": "Keyboard",
+    "walk_to": "Walk to {stop}",
+    "towards": "{line} towards {head}"
   },
   "app": {
     "name": "Journey planner",

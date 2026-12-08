@@ -76,7 +76,9 @@
     "ns_connected": "Prix NS : connecté",
     "ns_status_failed": "Prix NS : pas de connexion ({why})",
     "hide_keys": "Masquer",
-    "show_keys": "Clavier"
+    "show_keys": "Clavier",
+    "walk_to": "À pied jusqu'à {stop}",
+    "towards": "{line} direction {head}"
   },
   "app": {
     "name": "Planificateur de trajets",
