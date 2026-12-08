@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.2 - 2026-12-10
+- The list of journeys and the steps show the time now at the top right, in a narrow strip under the card's head
+  (Tessera draws the head itself, and its title cannot change while a card is open); it moves on each minute.
+
 ## 0.14.1 - 2026-12-10
 - The list's keys are small and in a narrow column of their own: a chevron for a page up or down, a blue arrow for
   Earlier and Later. Every journey is as wide, the first and the last too.
