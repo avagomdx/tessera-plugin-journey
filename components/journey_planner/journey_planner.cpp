@@ -706,13 +706,14 @@ std::vector<Journey> JourneyPlanner::journeys(const std::vector<Leg> &first, con
     h->route = route;
     h->cache.hold(key);
   }
-  h->first = first;
+  // A card that has not heard its tile's data yet asks with none: it gets the first answer the tile gave.
+  if (!first.empty()) h->first = first;
   h->used_ms = millis();
   h->cache.later = std::max(later_wanted_, tile_wanted_);
   h->cache.before = own ? before_wanted_ : 0;
   h->cache.arrive_by = own && arrive() ? when_ : 0;
   h->cache.after_arrive = own && arrive() ? later_wanted_ : 0;
-  return h->cache.journeys(first, tessera::epoch(), every);
+  return h->cache.journeys(h->first, tessera::epoch(), every);
 }
 
 // ---- The tile ----
@@ -1179,7 +1180,7 @@ class ListCard : public tessera::Card, public Lit {
     h_ = c.height;
     // A strip at the top with the time now at its right, ticking; the rest of the card under it.
     const int strip = clock_.create(c.parent, c.width);
-    lv_obj_t *parent = group(parent, c.width, c.height - strip);
+    lv_obj_t *parent = group(c.parent, c.width, c.height - strip);
     lv_obj_set_y(parent, strip);
     h_ = c.height - strip;
     plugin_->want(MORE);
@@ -1532,7 +1533,7 @@ class TripCard : public tessera::Card {
     height_ = c.height;
     // A strip at the top with the time now at its right, ticking; the rest of the card under it.
     const int strip = clock_.create(c.parent, c.width);
-    lv_obj_t *parent = group(parent, c.width, c.height - strip);
+    lv_obj_t *parent = group(c.parent, c.width, c.height - strip);
     lv_obj_set_y(parent, strip);
     height_ = c.height - strip;
     // Large: times and words in BODY_LARGE, a line as high as an icon.

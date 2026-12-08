@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.3 - 2026-12-10
+- Fixed: the list of journeys and the steps stayed empty since 0.14.2 (their parts were made in a box that pointed at
+  itself, not under the strip with the time).
+- A card that has not heard its tile's data yet shows the first journey the tile had, and no longer tells the plugin
+  there is none.
+
 ## 0.14.2 - 2026-12-10
 - The list of journeys and the steps show the time now at the top right, in a narrow strip under the card's head
   (Tessera draws the head itself, and its title cannot change while a card is open); it moves on each minute.
