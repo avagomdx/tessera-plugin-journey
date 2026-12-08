@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0 - 2026-12-08
+- Train prices from NS, with the tile's new option Show NS prices and the plugin's NS API key (optional): the price of
+  a journey's train parts (second class, one way, full fare) beside its duration in the list and on a wide tile, and
+  under its steps. A journey with more than trains says "train". Station codes and prices are asked once and kept.
+
 ## 0.9.0 - 2026-12-08
 - With a time to arrive the list (a tap on the tile) shows every journey: those that arrive in time, and the ones after
   them (five, and five more a tap on Later). The tile keeps the ones that arrive in time and one at most ten minutes

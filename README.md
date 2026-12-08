@@ -74,6 +74,17 @@ The tile's option **Language** sets the language of the tile and its cards: Engl
 Español or Italiano. **As the screen** follows the language the screen is built in. After a change to a translation,
 run `python3 tools/build_words.py` and commit `components/journey_planner/words.h` with it.
 
+## Train prices (NS)
+
+The price of the train part of each journey: second class, one way, full fare, as NS gives it. Optional:
+
+1. Make an account at apiportal.ns.nl and subscribe to the free product **Ns-App**; copy its primary key.
+2. In Tessera, fill in **NS API key** for this plugin (the app keeps it; it never reaches the screen).
+3. Turn on **Show NS prices** in the tile's options.
+
+The price then stands beside the duration in the list (and on a wide tile), and under the steps. A journey with a bus
+or a tram as well says "train": NS prices only trains. Station codes and prices are asked once and kept.
+
 ## Planning for later
 
 Tap **Change** on the tile. Under the route is **Leave: Now**; tap it to choose **Leave** or **Arrive**, a day and
@@ -99,4 +110,8 @@ goes back to leaving now; so does the time once it has passed.
 
 Tessera (the app in Home Assistant, not the screen) asks `api.transitous.org` for the stops you search for in the
 editor or on the screen's keyboard, and for the journeys between the two stops you chose. Transitous sees the address of your Home Assistant and
-those stops, nothing else. No key, account or personal data is sent.
+those stops, nothing else. No key, account or personal data is sent to Transitous.
+
+With **Show NS prices** on, the app also asks NS (gateway.apiportal.ns.nl), with your NS API key, for the code of each
+station a train of your journeys stops at (by its name) and for the price between two stations. NS sees those
+stations and your key, nothing else.
