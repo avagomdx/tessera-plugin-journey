@@ -68,7 +68,9 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // Every journey of a route: the first answer's (`first`) and those the plugin keeps for the route and time (cache.h),
   // sorted, without the ones that left. The screens call it every tick; it is also what tells the plugin which route
   // someone looks at.
-  std::vector<Journey> journeys(const std::vector<Leg> &first, const Route &route);
+  // `every`: for a time to arrive also every journey that arrives late (the list and the steps); the tile only the
+  // first one, at most ten minutes late.
+  std::vector<Journey> journeys(const std::vector<Leg> &first, const Route &route, bool every = false);
   // The list opened the steps of a journey: Back from them goes to the list again.
   bool from_list() const { return from_list_; }
   void set_from_list(bool on) { from_list_ = on; }

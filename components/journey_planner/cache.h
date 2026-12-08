@@ -74,6 +74,9 @@ class JourneyCache {
   // and before it (Earlier). For a time to arrive, `arrive_by` is that time.
   int later = 3, before = 0;
   uint32_t arrive_by = 0;
+  // For a time to arrive, while the list is open: how many journeys it wants after the last one in time (they arrive
+  // later, but a person may take one anyway).
+  int after_arrive = 0;
 
   // The route and time the journeys are for ("from|to|when|mode"); another one starts afresh.
   void hold(const std::string &key) {
@@ -89,14 +92,15 @@ class JourneyCache {
   // All journeys: those of the first answer and of every slot, sorted, the ones that left more than half a minute ago
   // left out. For a time to arrive: those that arrive by then, and the first one after it when it is at most ten
   // minutes late.
-  std::vector<Journey> journeys(const std::vector<Leg> &first, uint32_t now) const {
+  // `every`: also every journey that arrives late (the list); without it only the first late one, as the tile shows.
+  std::vector<Journey> journeys(const std::vector<Leg> &first, uint32_t now, bool every = false) const {
     std::vector<Journey> all = journeys_of(first);
     for (const Slot &s : slots_)
       for (const Journey &j : s.journeys) all.push_back(j);
     if (now)
       all.erase(std::remove_if(all.begin(), all.end(), [&](const Journey &j) { return j.departs() + 30 < now; }),
                 all.end());
-    if (arrive_by) {
+    if (arrive_by && !every) {
       uint32_t first_late = 0;
       for (const Journey &j : all)
         if (j.arrives() > arrive_by && (!first_late || j.arrives() < first_late)) first_late = j.arrives();
@@ -195,6 +199,13 @@ class JourneyCache {
     if (Slot *s = stale(now, now_ms, 30 * 60)) return go(s->ask, now_ms, ask);
     // 3. What the list wants.
     if (missing_after(later)) return go(ask_after(), now_ms, ask);
+    if (arrive_by && in_time_dep && after_arrive > 0) {
+      int later_than = 0;
+      for (const Journey &j : all)
+        if (j.departs() > in_time_dep) later_than++;
+      const Ask more{Ask::LEAVE, last_dep + 60};
+      if (later_than < after_arrive && !known(more)) return go(more, now_ms, ask);
+    }
     if (missing_before(want_before)) return go(earlier, now_ms, ask);
     // 4. Journeys within two hours, whose answer is old.
     if (Slot *s = stale(now, now_ms, 2 * 3600)) return go(s->ask, now_ms, ask);

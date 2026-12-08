@@ -109,8 +109,13 @@ int main() {
   a.run(30);
   a.show("tile");
   a.c.later = 5;
+  a.c.after_arrive = 5;
   a.run(30);
-  a.show("list");
+  a.show("tile, list open");
+  printf("list (every journey, also the late ones):");
+  for (const Journey &j : a.c.journeys(a.first, a.now, true))
+    printf(" %s>%s", hm(j.departs()).c_str(), hm(j.arrives()).c_str());
+  printf("\n");
 
   printf("\n== Leave tomorrow 8:00 (far away), Earlier twice\n");
   Run t;

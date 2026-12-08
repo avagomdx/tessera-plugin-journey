@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 - 2026-12-08
+- With a time to arrive the list (a tap on the tile) shows every journey: those that arrive in time, and the ones after
+  them (five, and five more a tap on Later). The tile keeps the ones that arrive in time and one at most ten minutes
+  late.
+- The rows of the list use the whole width; only the first and the last leave room for the keys beside them.
+- Change on the tile is a key: a pale blue pill, larger and easier to tap.
+
 ## 0.8.2 - 2026-12-08
 - On a narrow tile the times and the minutes until a journey leaves no longer lie over each other: the arrival makes
   room first, then the badge.
