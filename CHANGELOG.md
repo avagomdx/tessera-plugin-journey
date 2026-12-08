@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.12.1 - 2026-12-09
+- The NS API key is taken without the spaces or line breaks pasted along with it.
+
 ## 0.12.0 - 2026-12-09
 - Fixed: the list sometimes stayed short. When the planner answered with a journey that was already there, the plugin
   threw the answer away and asked the same again, over and over, which used up the minute's asks (also those of NS).

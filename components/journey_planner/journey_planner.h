@@ -71,9 +71,13 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   void set_ns(bool on, const std::string &key) {
     if (!on) return;
     ns_wanted_ = true;
-    if (key.empty()) return;
+    // Only the key's letters and digits: a space or a line pasted along with it makes NS refuse it.
+    std::string clean;
+    for (char c : key)
+      if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) clean += c;
+    if (clean.empty()) return;
     ns_on_ = true;
-    if (ns_key_.empty()) ns_key_ = key;
+    if (ns_key_.empty()) ns_key_ = clean;
   }
   bool ns_on() const { return ns_on_; }
   int rail_price(const Journey &j);
