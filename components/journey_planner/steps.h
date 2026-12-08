@@ -114,9 +114,11 @@ inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords 
       for (size_t i = parts[p] + 1; i < parts[p + 1]; i++) walked += legs[i].end > legs[i].at ? legs[i].end - legs[i].at : 0;
       walked = std::min(walked, gap);
       const uint32_t waited = gap - walked;
-      if (rides && walked >= 60 && waited >= 60)
-        out.push_back({0, w.fill(w.fill(w.transfer_walk_wait, "walk", w.duration(walked)), "wait", w.duration(waited)), true});
-      else if (rides && walked >= 60)
+      // A walk and a wait: two lines, the walk first ("Transfer: 2 min walk", then "Wait 4 min").
+      if (rides && walked >= 60 && waited >= 60) {
+        out.push_back({0, w.fill(w.transfer_walk, "walk", w.duration(walked)), true});
+        out.push_back({0, w.fill(w.wait, "t", w.duration(waited)), true});
+      } else if (rides && walked >= 60)
         out.push_back({0, w.fill(w.transfer_walk, "walk", w.duration(walked)), true});
       else if (rides && waited >= 60)
         out.push_back({0, w.fill(w.transfer_wait, "wait", w.duration(waited)), true});

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "steps.h"
+#include "cache.h"
 #include "words.h"
 
 namespace esphome::journey_planner {
@@ -56,15 +57,16 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   }
   bool own_language() const { return language_ >= 0; }
 
-  // How many journeys to ask for after the first: three for the tile, more while the list of journeys is open.
-  // More than before goes on from where the last round stopped, without asking the ones there again.
-  void want(int later);
+  // How many journeys the screens want after the first (the tile 3, the list 5, and 5 more a tap on Later), and before
+  // it (Earlier, three a tap). The journeys already there stay; only what is missing is asked (cache.h).
+  void want(int later) { later_wanted_ = later; }
   int wanted() const { return later_wanted_; }
-  // The list's "Earlier": the journeys before the first, `count` of them (three more a tap; 0 when the list closes),
-  // asked one at a time with "arrive by" the first one's arrival.
-  void want_before(int count);
+  void want_before(int count) { before_wanted_ = count; }
   int wanted_before() const { return before_wanted_; }
-  const std::vector<std::vector<Leg>> &before(const Route &route, uint32_t arrival);
+  // Every journey of a route: the first answer's (`first`) and those the plugin keeps for the route and time (cache.h),
+  // sorted, without the ones that left. The screens call it every tick; it is also what tells the plugin which route
+  // someone looks at.
+  std::vector<Journey> journeys(const std::vector<Leg> &first, const Route &route);
   // The list opened the steps of a journey: Back from them goes to the list again.
   bool from_list() const { return from_list_; }
   void set_from_list(bool on) { from_list_ = on; }
@@ -130,16 +132,6 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   bool screen_stale() const { return stale_; }
   uint32_t version() const { return version_; }
 
-  // The journeys after `after` (seconds since 1970) for a route: a tile asks, the plugin asks the app at most every two
-  // minutes for the same route, and at once for another route or time. The legs of each answer apart, so legs of
-  // different answers never end up in one journey. Empty while none came.
-  // With `earlier`: the journeys that arrive before `after` instead, for a time to arrive.
-  const std::vector<std::vector<Leg>> &later(const Route &route, uint32_t after, bool earlier = false);
-  // For a time to arrive: the journeys that leave after `after` (the one that arrives last before the time) while they
-  // still arrive before it, and the first one after it: the planner's "arrive by" gives only those before. Asked one
-  // at a time, as `later`.
-  const std::vector<std::vector<Leg>> &just_after(const Route &route, uint32_t after);
-
   // A tile says it is on the glass, so the plugin asks for the journeys only while someone can see them.
   void seen() { seen_ms_ = millis(); }
 
@@ -168,35 +160,24 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::string wait_ = "waiting";
   bool stale_ = false, loaded_ = false;
   uint32_t version_ = 0, seen_ms_ = 0, asked_ms_ = 0, trips_ask_ = 0, search_ask_ = 0;
-  // The journeys after the first ones ("trips_later"), asked one at a time: for which route and time, the legs that
-  // came, the ones of the ask on its way (they take the place of the old ones when the first answer comes), and how
-  // many asks this round made.
-  void ask_later(uint32_t after);
-  Route later_route_;
-  bool later_earlier_ = false;
-  std::string later_key_;
-  std::vector<std::vector<Leg>> later_legs_, later_next_;
-  uint32_t later_ask_ = 0, later_ms_ = 0;
-  int later_round_ = 0;
   // Tessera's app answers at most 20 asks of a plugin a minute on a screen (FETCH_ASKS_PER_MINUTE) and refuses the
-  // rest, so the plugin keeps under that itself: the journeys of the route first (urgent), the ones after them as the
-  // minute leaves room. An ask that has to wait waits here (its moment, 0 for none) and goes in pump().
-  bool spend(bool urgent);
+  // rest, so the plugin keeps under that itself: the journeys of the screen's route first (urgent), the others as the
+  // minute leaves room.
+  bool spend(bool urgent, bool look = false);
   void pump();
   std::vector<uint32_t> asks_ms_;
   bool trips_due_ = false;
-  uint32_t later_due_ = 0, after_due_ = 0, later_resume_ = 0, later_sent_ms_ = 0, after_sent_ms_ = 0;
-  Route before_route_;
-  std::string before_key_;
-  std::vector<std::vector<Leg>> before_legs_;
-  uint32_t before_ask_ = 0, before_due_ = 0, before_sent_ms_ = 0, before_resume_ = 0;
   int before_wanted_ = 0;
-  void ask_after(uint32_t after);
-  Route after_route_;
-  std::string after_key_;
-  std::vector<std::vector<Leg>> after_legs_, after_next_;
-  uint32_t after_ask_ = 0, after_ms_ = 0;
-  int after_round_ = 0;
+  // The journeys kept per route and time (at most three routes: tiles of other routes on the same page), with the
+  // first answer the screens gave last, and when they last looked.
+  struct Held {
+    std::string key;
+    Route route;
+    std::vector<Leg> first;
+    JourneyCache cache;
+    uint32_t used_ms = 0;
+  };
+  std::vector<Held> held_;
   std::vector<Stop> found_;
   std::string search_wait_;
 };

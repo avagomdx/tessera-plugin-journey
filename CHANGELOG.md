@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0 - 2026-12-08
+- The journeys are asked far less often, and never again for opening or closing the list or the steps. The plugin keeps
+  the journeys of a route and time (up to three routes) and asks only for what is missing: three after the first for
+  the tile, five for the list (six journeys), five more a tap on Later, three before a tap on Earlier. A journey
+  leaving within half an hour is refreshed every two minutes, within two hours every ten, further away once; one that
+  has left falls away without asking anything. Nothing is asked while no tile or card of the plugin is on the glass;
+  coming back refreshes only what is old. (cache.h, tested in tests/test_cache.cpp.)
+- The list opens with six journeys (was ten).
+- A transfer with a walk and a wait says them on two lines: "Transfer: 2 min walk", then "Wait 4 min".
+
 ## 0.6.0 - 2026-12-08
 - The list of journeys has Earlier and Later, as a route planner app has: on its first page the key at the top asks for
   three journeys before the first (while they can still be made), on its last page the key at the foot for five more.

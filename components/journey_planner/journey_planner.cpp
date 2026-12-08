@@ -49,27 +49,6 @@ std::vector<Leg> legs_of(JsonArrayConst items) {
   return out;
 }
 
-struct Journey {
-  std::vector<Leg> legs;
-  uint32_t departs() const { return legs.empty() ? 0 : legs.front().at; }
-  uint32_t arrives() const { return legs.empty() ? 0 : legs.back().end; }
-  int transfers() const { return legs.empty() ? 0 : static_cast<int>(legs.size()) - 1; }
-};
-
-// The legs back into journeys. A journey's legs follow each other in time; the next journey starts where a leg leaves
-// before the one before it, or from the same stop as the journey's first leg.
-static std::vector<Journey> journeys_of(const std::vector<Leg> &legs) {
-  std::vector<Journey> out;
-  for (const Leg &leg : legs) {
-    const bool fresh = out.empty() || out.back().legs.empty() || leg.at < out.back().legs.back().at ||
-                       leg.from == out.back().legs.front().from;
-    if (fresh) out.emplace_back();
-    out.back().legs.push_back(leg);
-  }
-  std::stable_sort(out.begin(), out.end(), [](const Journey &a, const Journey &b) { return a.departs() < b.departs(); });
-  return out;
-}
-
 static std::string duration_text(const tessera::Plugin *plugin, uint32_t seconds);
 
 // What a leg is called: its line, or the kind of vehicle where the planner has no name for it ("?"); a walk is how
@@ -387,12 +366,13 @@ static std::string iso_time(uint32_t epoch);
 // The asks of the last minute; an urgent one may take the whole of ASK_LIMIT, the others leave room for it.
 static constexpr size_t ASK_LIMIT = 16, ASK_LIMIT_LATER = 12;
 
-bool JourneyPlanner::spend(bool urgent) {
+// Whether one more ask fits this minute, and with `look` false it counts it.
+bool JourneyPlanner::spend(bool urgent, bool look) {
   const uint32_t now_ms = millis();
   asks_ms_.erase(std::remove_if(asks_ms_.begin(), asks_ms_.end(), [&](uint32_t at) { return now_ms - at >= 60000; }),
                  asks_ms_.end());
   if (asks_ms_.size() >= (urgent ? ASK_LIMIT : ASK_LIMIT_LATER)) return false;
-  asks_ms_.push_back(now_ms);
+  if (!look) asks_ms_.push_back(now_ms);
   return true;
 }
 
@@ -404,9 +384,6 @@ void JourneyPlanner::ask_trips() {
 
 void JourneyPlanner::pump() {
   const uint32_t now_ms = millis();
-  // An answer that never came (20 seconds): the round ends there; the next one tries again.
-  if (later_ask_ && now_ms - later_sent_ms_ > 20000) later_ask_ = 0;
-  if (after_ask_ && now_ms - after_sent_ms_ > 20000) after_ask_ = 0;
   if (trips_due_ && !screen_.valid()) trips_due_ = false;
   if (trips_due_ && spend(true)) {
     trips_due_ = false;
@@ -420,85 +397,22 @@ void JourneyPlanner::pump() {
     asked_ms_ = now_ms;
     if (!trips_ask_) wait_ = "failed";
   }
-  if (later_due_ && !later_ask_ && spend(false)) {
+  // The journeys after and before the first, for the routes someone looked at in the last five seconds; one ask at a
+  // time per route, and only as the minute leaves room.
+  const uint32_t now = tessera::epoch();
+  for (Held &h : held_) {
+    // Someone looks (a tile or a card of the plugin in the last five seconds) at this route (asked for in the last two
+    // minutes: a card asks for its journeys only when they change).
+    if (now_ms - seen_ms_ > 5000 || now_ms - h.used_ms > 120000 || h.cache.flying() || !spend(false, true)) continue;
+    Ask ask;
+    if (!h.cache.next(h.first, now, now_ms, &ask)) continue;
+    spend(false);
     JsonDocument request;
-    request["ask"] = later_earlier_ ? "fetch:trips_by" : "fetch:trips_later";
-    request["data"]["from"] = later_route_.from.id;
-    request["data"]["to"] = later_route_.to.id;
-    request["data"]["time"] = iso_time(later_due_);
-    later_due_ = 0;
-    later_ask_ = tessera::send(this, request.as<JsonObjectConst>());
-    later_sent_ms_ = now_ms;
-    later_round_++;
-  }
-  if (before_ask_ && now_ms - before_sent_ms_ > 20000) before_ask_ = 0;
-  if (before_due_ && !before_ask_ && spend(false)) {
-    JsonDocument request;
-    request["ask"] = "fetch:trips_by";
-    request["data"]["from"] = before_route_.from.id;
-    request["data"]["to"] = before_route_.to.id;
-    request["data"]["time"] = iso_time(before_due_);
-    before_due_ = 0;
-    before_ask_ = tessera::send(this, request.as<JsonObjectConst>());
-    before_sent_ms_ = now_ms;
-  }
-  if (after_due_ && !after_ask_ && spend(false)) {
-    JsonDocument request;
-    request["ask"] = "fetch:trips_later";
-    request["data"]["from"] = after_route_.from.id;
-    request["data"]["to"] = after_route_.to.id;
-    request["data"]["time"] = iso_time(after_due_);
-    after_due_ = 0;
-    after_ask_ = tessera::send(this, request.as<JsonObjectConst>());
-    after_sent_ms_ = now_ms;
-    after_round_++;
-  }
-}
-
-void JourneyPlanner::want_before(int count) {
-  const bool more = count > before_wanted_;
-  before_wanted_ = count;
-  if (!count) {
-    before_legs_.clear();
-    before_key_.clear();
-    before_due_ = 0;
-    before_resume_ = 0;
-    return;
-  }
-  // Go on from the earliest that came.
-  if (more && before_resume_ && !before_ask_ && !before_due_) {
-    before_due_ = before_resume_;
-    before_resume_ = 0;
-    pump();
-  }
-}
-
-const std::vector<std::vector<Leg>> &JourneyPlanner::before(const Route &route, uint32_t arrival) {
-  static const std::vector<std::vector<Leg>> none;
-  if (!route.valid() || !arrival || !before_wanted_) return none;
-  // Another first journey (the list moved on): start again before it.
-  const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(arrival);
-  if (key != before_key_) {
-    before_key_ = key;
-    before_route_ = route;
-    before_legs_.clear();
-    before_ask_ = 0;
-    before_resume_ = 0;
-    before_due_ = arrival - 60;
-    pump();
-  }
-  return before_legs_;
-}
-
-void JourneyPlanner::want(int later) {
-  if (later == later_wanted_) return;
-  const bool more = later > later_wanted_;
-  later_wanted_ = later;
-  // The last round stopped because it had enough: go on from there.
-  if (more && later_resume_ && !later_ask_ && !later_due_) {
-    later_due_ = later_resume_;
-    later_resume_ = 0;
-    pump();
+    request["ask"] = ask.kind == Ask::ARRIVE ? "fetch:trips_by" : "fetch:trips_later";
+    request["data"]["from"] = h.route.from.id;
+    request["data"]["to"] = h.route.to.id;
+    request["data"]["time"] = iso_time(ask.time);
+    h.cache.sent(tessera::send(this, request.as<JsonObjectConst>()), now_ms);
   }
 }
 
@@ -520,7 +434,17 @@ void JourneyPlanner::on_interval(uint32_t now_ms) {
   }
   pump();
   if (!screen_.valid() || now_ms - seen_ms_ > 5000) return;  // nobody sees the journeys: ask nothing
-  const uint32_t every = wait_ == "failed" ? 30000 : 120000;
+  // The first answer as often as its journey needs it (cache.h, refresh_ms): every two minutes within half an hour,
+  // every ten within two hours, once an hour further away; half a minute after a failure.
+  uint32_t every = 120000;
+  if (wait_ == "failed") {
+    every = 30000;
+  } else if (!legs_.empty()) {
+    uint32_t first = legs_.front().at;
+    for (const Leg &leg : legs_) first = std::min(first, leg.at);
+    const uint32_t r = refresh_ms(first, now);
+    every = r ? r : 3600000;
+  }
   if (!asked_ms_ || now_ms - asked_ms_ >= every) ask_trips();
 }
 
@@ -538,54 +462,6 @@ static std::string iso_time(uint32_t epoch) {
   return text;
 }
 
-
-const std::vector<std::vector<Leg>> &JourneyPlanner::later(const Route &route, uint32_t after, bool earlier) {
-  static const std::vector<std::vector<Leg>> none;
-  if (!route.valid() || !after) return none;
-  const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(after) + (earlier ? "<" : ">");
-  const uint32_t now_ms = millis();
-  if (key != later_key_ || !later_ms_ || now_ms - later_ms_ >= 120000) {
-    if (key != later_key_) later_legs_.clear();
-    later_key_ = key;
-    later_route_ = route;
-    later_earlier_ = earlier;
-    later_ms_ = now_ms;
-    later_round_ = 0;
-    later_next_.clear();
-    later_resume_ = 0;
-    later_ask_ = 0;  // an answer of the round before no longer counts
-    ask_later(after);
-  }
-  return later_legs_;
-}
-
-void JourneyPlanner::ask_later(uint32_t after) {
-  later_due_ = after;
-  pump();
-}
-
-const std::vector<std::vector<Leg>> &JourneyPlanner::just_after(const Route &route, uint32_t after) {
-  static const std::vector<std::vector<Leg>> none;
-  if (!route.valid() || !after) return none;
-  const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(after) + "|" + std::to_string(when_);
-  const uint32_t now_ms = millis();
-  if (key != after_key_ || !after_ms_ || now_ms - after_ms_ >= 120000) {
-    if (key != after_key_) after_legs_.clear();
-    after_key_ = key;
-    after_route_ = route;
-    after_ms_ = now_ms;
-    after_round_ = 0;
-    after_next_.clear();
-    after_ask_ = 0;
-    ask_after(after);
-  }
-  return after_legs_;
-}
-
-void JourneyPlanner::ask_after(uint32_t after) {
-  after_due_ = after;
-  pump();
-}
 
 void JourneyPlanner::search(const std::string &query) {
   JsonDocument request;
@@ -610,53 +486,10 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     } else {
       stale_ = true;  // keep the journeys we had, and say they may be old
     }
-  } else if (re && re == later_ask_) {
-    // One journey came: keep it, and ask for the one after it until there are enough. A failed ask ends the round;
-    // the next round (in two minutes) tries again.
+  } else if (re && std::any_of(held_.begin(), held_.end(), [&](const Held &h) { return h.cache.flying() == re; })) {
+    // An answer of the journeys after or before the first: it takes the place of what its ask had before.
     const std::vector<Leg> legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : std::vector<Leg>();
-    if (!legs.empty()) later_next_.push_back(legs);
-    // The next ask starts after the last journey that came leaves (not after its last change); for a time to arrive,
-    // it ends before the first one that came arrives.
-    uint32_t last = 0, first_end = 0;
-    for (const Journey &j : journeys_of(legs)) {
-      last = std::max(last, j.departs());
-      first_end = first_end ? std::min(first_end, j.arrives()) : j.arrives();
-    }
-    // The new round takes the old one's place once it has as many journeys, or once it ends: the list does not shrink
-    // while it fills again.
-    later_ask_ = 0;
-    const uint32_t next = later_earlier_ ? first_end - 60 : last + 60;
-    const bool more = !legs.empty() && later_round_ < later_wanted_;
-    if (!more || later_next_.size() >= later_legs_.size()) later_legs_ = later_next_;
-    // Stopped with enough: where to go on when the list wants more (want).
-    later_resume_ = !legs.empty() && !more ? next : 0;
-    if (more) ask_later(next);
-  } else if (re && re == after_ask_) {
-    // The journeys after the last one that arrives in time: keep asking while they still arrive by the time chosen
-    // (three asks at most); the first one after it ends the round.
-    after_ask_ = 0;
-    const std::vector<Leg> legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : std::vector<Leg>();
-    if (!legs.empty()) after_next_.push_back(legs);
-    uint32_t last = 0, latest_end = 0;
-    for (const Journey &j : journeys_of(legs)) {
-      last = std::max(last, j.departs());
-      latest_end = std::max(latest_end, j.arrives());
-    }
-    if (after_round_ == 1 || !legs.empty()) after_legs_ = after_next_;
-    if (!legs.empty() && latest_end <= when_ && after_round_ < 3) ask_after(last + 60);
-  } else if (re && re == before_ask_) {
-    // One journey before the earliest: keep it, and ask for the one before it until there are as many as wanted.
-    before_ask_ = 0;
-    const std::vector<Leg> legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : std::vector<Leg>();
-    uint32_t first_end = 0;
-    for (const Journey &j : journeys_of(legs)) first_end = first_end ? std::min(first_end, j.arrives()) : j.arrives();
-    if (!legs.empty()) before_legs_.push_back(legs);
-    const bool more = first_end > 60 && static_cast<int>(before_legs_.size()) < before_wanted_;
-    before_resume_ = first_end > 60 && !more ? first_end - 60 : 0;
-    if (more) {
-      before_due_ = first_end - 60;
-      pump();
-    }
+    for (Held &h : held_) h.cache.answered(re, ok, legs, millis());
   } else if (re && re == search_ask_) {
     found_.clear();
     if (ok) {
@@ -680,46 +513,35 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
 // when they leave, without one that came twice.
 static std::vector<Journey> journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
                                                 const Route &route) {
-  std::vector<Journey> all = journeys_of(first);
-  // For a time to arrive: the journeys before the first one; else the ones after the last.
-  const bool earlier = plugin->changed() && plugin->arrive();
-  uint32_t last = 0, first_end = 0;
-  for (const Journey &j : all) {
-    last = std::max(last, j.departs());
-    first_end = first_end ? std::min(first_end, j.arrives()) : j.arrives();
+  return plugin->journeys(first, route);
+}
+
+std::vector<Journey> JourneyPlanner::journeys(const std::vector<Leg> &first, const Route &route) {
+  if (!route.valid()) return journeys_of(first);
+  // The route and the time chosen on the screen (only for the screen's route): another of them is another set.
+  const bool own = changed() && route.from.id == screen_.from.id && route.to.id == screen_.to.id;
+  const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(own ? when_ : 0) +
+                          (own && arrive() ? "a" : "d");
+  Held *h = nullptr;
+  for (Held &x : held_)
+    if (x.key == key) h = &x;
+  if (!h) {
+    // A fourth route takes the place of the one looked at longest ago.
+    if (held_.size() >= 3)
+      held_.erase(std::min_element(held_.begin(), held_.end(),
+                                   [](const Held &a, const Held &b) { return a.used_ms < b.used_ms; }));
+    held_.push_back(Held{});
+    h = &held_.back();
+    h->key = key;
+    h->route = route;
+    h->cache.hold(key);
   }
-  const uint32_t moment = earlier ? (first_end > 60 ? first_end - 60 : 0) : (last ? last + 60 : 0);
-  if (moment) {
-    for (const std::vector<Leg> &answer : plugin->later(route, moment, earlier))
-      for (Journey &j : journeys_of(answer)) all.push_back(std::move(j));
-  }
-  // For a time to arrive: also the journeys after the last one in time, and keep those that arrive by then, and the
-  // first one after it when it arrives at most ten minutes late; the tile shows the last of them.
-  if (earlier && plugin->when()) {
-    const uint32_t when = plugin->when();
-    uint32_t in_time = 0;
-    for (const Journey &j : all)
-      if (j.arrives() <= when) in_time = std::max(in_time, j.departs());
-    if (in_time) {
-      for (const std::vector<Leg> &answer : plugin->just_after(route, in_time + 60))
-        for (Journey &j : journeys_of(answer)) all.push_back(std::move(j));
-    }
-    uint32_t first_late = 0;
-    for (const Journey &j : all)
-      if (j.arrives() > when && (!first_late || j.arrives() < first_late)) first_late = j.arrives();
-    all.erase(std::remove_if(all.begin(), all.end(),
-                             [&](const Journey &j) {
-                               return j.arrives() > when && (j.arrives() != first_late || j.arrives() > when + 600);
-                             }),
-              all.end());
-  }
-  std::stable_sort(all.begin(), all.end(), [](const Journey &a, const Journey &b) { return a.departs() < b.departs(); });
-  all.erase(std::unique(all.begin(), all.end(),
-                        [](const Journey &a, const Journey &b) {
-                          return a.departs() == b.departs() && a.arrives() == b.arrives();
-                        }),
-            all.end());
-  return all;
+  h->first = first;
+  h->used_ms = millis();
+  h->cache.later = later_wanted_;
+  h->cache.before = own ? before_wanted_ : 0;
+  h->cache.arrive_by = own && arrive() ? when_ : 0;
+  return h->cache.journeys(first, tessera::epoch());
 }
 
 // ---- The tile ----
@@ -1174,7 +996,7 @@ class ListCard : public tessera::Card {
   void on_theme() override { paint(); }
 
  private:
-  static constexpr int MAX_ROWS = 10, MAX_MARKS = 3, MORE = 9, MOST = 19;
+  static constexpr int MAX_ROWS = 10, MAX_MARKS = 3, MORE = 5, MOST = 20;
 
   // Earlier journeys can still be made: the first one leaves ten minutes or more from now.
   bool earlier() const {
@@ -1208,20 +1030,6 @@ class ListCard : public tessera::Card {
     const Route route = plugin_->route(tile_);
     const std::vector<Leg> &first = plugin_->changed() ? plugin_->screen_legs() : own_legs_;
     std::vector<Journey> all = journeys_with_later(first, plugin_, route);
-    // Earlier: the journeys that arrive before the first one of the planner's first answer.
-    if (plugin_->wanted_before() > 0) {
-      uint32_t first_end = 0;
-      for (const Journey &j : journeys_of(first)) first_end = first_end ? std::min(first_end, j.arrives()) : j.arrives();
-      for (const std::vector<Leg> &answer : plugin_->before(route, first_end))
-        for (Journey &j : journeys_of(answer)) all.push_back(std::move(j));
-      std::stable_sort(all.begin(), all.end(),
-                       [](const Journey &a, const Journey &b) { return a.departs() < b.departs(); });
-      all.erase(std::unique(all.begin(), all.end(),
-                            [](const Journey &a, const Journey &b) {
-                              return a.departs() == b.departs() && a.arrives() == b.arrives();
-                            }),
-                all.end());
-    }
     shown_.clear();
     for (Journey &j : all)
       if (!now || j.departs() + 30 >= now) shown_.push_back(std::move(j));
@@ -1404,6 +1212,7 @@ class TripCard : public tessera::Card {
   }
 
   void on_tick(uint32_t) override {
+    plugin_->seen();
     if (plugin_->version() != version_) build();
   }
 
