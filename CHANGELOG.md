@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1 - 2026-12-09
+- Under the steps of a journey with a train, a line says why it has no price yet: NS is being asked, NS does not answer
+  (with what the app said: failed, refused, not_filled), NS does not know a station, or gives no price.
+- A station's name goes to NS in the letters the app takes in an ask ("'s-Hertogenbosch" as "s-Hertogenbosch"), so
+  the app no longer refuses it.
+
 ## 0.11.0 - 2026-12-09
 - The NS API key is a tile option beside Show NS prices, no longer a field Tessera asks when the plugin is added: the
   plugin goes on a screen without one. The key is kept with the tile, so anyone who can open the editor can see it.

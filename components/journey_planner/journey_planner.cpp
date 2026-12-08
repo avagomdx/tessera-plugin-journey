@@ -1,5 +1,6 @@
 #include "journey_planner.h"
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -504,6 +505,33 @@ std::string JourneyPlanner::price_text(const Journey &j) {
   return only_rail(j.legs) ? price : tessera::fill(word("price_rail"), "price", price);
 }
 
+std::string JourneyPlanner::price_problem(const Journey &j) {
+  if (!ns_on_ || rail_parts(j.legs).empty()) return "";
+  const int cents = rail_price(j);
+  if (cents >= 0) return "";
+  if (!ns_error_.empty()) return tessera::fill(word("ns_failed"), "why", ns_error_.substr(0, 60));
+  if (cents == PRICE_WAIT) return word("ns_asking");
+  for (const auto &part : rail_parts(j.legs))
+    for (const std::string &name : {part.first, part.second}) {
+      auto it = ns_codes_.find(name);
+      if (it != ns_codes_.end() && it->second == "-") return tessera::fill(word("ns_no_station"), "name", name);
+    }
+  return word("ns_no_price");
+}
+
+// A text as the app takes it in an ask: letters, digits, the space and _ . : + - only, at most 64 ("'s-Hertogenbosch" is
+// asked as "s-Hertogenbosch"); anything else (an accent, a comma) becomes a space.
+static std::string askable(const std::string &text) {
+  std::string out;
+  for (unsigned char c : text) {
+    const bool fine = isalnum(c) || c == ' ' || c == '_' || c == '.' || c == ':' || c == '+' || c == '-';
+    if (fine) out += static_cast<char>(c);
+    else if (c != '\'' && !out.empty() && out.back() != ' ') out += ' ';
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out.substr(0, 64);
+}
+
 // One NS ask at a time: a station's code first, then a price whose two codes are known.
 void JourneyPlanner::pump_ns(uint32_t now_ms) {
   if (!ns_on_) return;
@@ -519,7 +547,7 @@ void JourneyPlanner::pump_ns(uint32_t now_ms) {
   for (auto &it : ns_codes_) {
     if (it.second != "?") continue;
     request["ask"] = "fetch:ns_station";
-    request["data"]["q"] = it.first;
+    request["data"]["q"] = askable(it.first);
     it.second = "~";
     ns_asked_ = it.first;
     ns_asked_station_ = true;
@@ -576,6 +604,9 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
   } else if (re && re == ns_ask_) {
     ns_ask_ = 0;
     if (!ok) {
+      // What the app said ("HTTP 401", "not filled in: key", ...), for the line under the steps.
+      const char *why = m["error"] | "";
+      ns_error_ = *why ? why : "?";
       // No key, NS not reachable, or a name NS does not take: ask again in half a minute at the earliest; the price
       // stays out meanwhile.
       ns_failed_ms_ = millis();
@@ -584,6 +615,7 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
       return;
     }
     ns_failed_ms_ = 0;
+    ns_error_.clear();
     JsonArrayConst items = m["result"]["items"].as<JsonArrayConst>();
     if (ns_asked_station_) {
       const char *code = items.size() ? (items[0]["code"] | "") : "";
@@ -1546,6 +1578,8 @@ class TripCard : public tessera::Card {
       }
       // The NS price of its trains, under the last stop.
       const int cents = plugin_->rail_price(*found);
+      const std::string problem = plugin_->price_problem(*found);
+      if (!problem.empty()) steps_.push_back({0, problem, true});
       if (cents >= 0) {
         char euros[16];
         snprintf(euros, sizeof euros, "%d%s%02d", cents / 100, T(plugin_, "decimal_mark"), cents % 100);

@@ -66,7 +66,11 @@
     "price": "€{p}",
     "decimal_mark": ".",
     "price_rail": "{price} train",
-    "price_line": "Train: {price} (2nd class, full fare, NS)"
+    "price_line": "Train: {price} (2nd class, full fare, NS)",
+    "ns_asking": "Train: asking NS for the price…",
+    "ns_failed": "Train: NS does not answer ({why})",
+    "ns_no_station": "Train: NS does not know {name}",
+    "ns_no_price": "Train: NS gives no price"
   },
   "app": {
     "name": "Journey planner",

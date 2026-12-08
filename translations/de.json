@@ -66,7 +66,11 @@
     "price": "{p} €",
     "decimal_mark": ",",
     "price_rail": "{price} Zug",
-    "price_line": "Zug: {price} (2. Klasse, voller Tarif, NS)"
+    "price_line": "Zug: {price} (2. Klasse, voller Tarif, NS)",
+    "ns_asking": "Zug: Preis wird bei NS abgefragt…",
+    "ns_failed": "Zug: NS antwortet nicht ({why})",
+    "ns_no_station": "Zug: NS kennt {name} nicht",
+    "ns_no_price": "Zug: NS gibt keinen Preis"
   },
   "app": {
     "name": "Reiseplaner",

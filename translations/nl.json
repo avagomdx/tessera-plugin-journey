@@ -66,7 +66,11 @@
     "price": "€ {p}",
     "decimal_mark": ",",
     "price_rail": "{price} trein",
-    "price_line": "Trein: {price} (2e klas, vol tarief, NS)"
+    "price_line": "Trein: {price} (2e klas, vol tarief, NS)",
+    "ns_asking": "Trein: prijs wordt bij NS opgevraagd…",
+    "ns_failed": "Trein: NS antwoordt niet ({why})",
+    "ns_no_station": "Trein: NS kent {name} niet",
+    "ns_no_price": "Trein: NS geeft geen prijs"
   },
   "app": {
     "name": "Reisplanner",

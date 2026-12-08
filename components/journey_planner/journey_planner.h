@@ -76,6 +76,9 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   int rail_price(const Journey &j);
   // "€ 3,90", or "€ 3,90 train" when the journey has more than trains; "" while there is none.
   std::string price_text(const Journey &j);
+  // Why a journey with a train has no price (for the steps): "" when it has one or has no train; else a line saying
+  // NS is being asked, does not answer (and what the app said), or does not know a station or a price.
+  std::string price_problem(const Journey &j);
 
   // A tile tells how many journeys it has rows for (after the first); the largest one counts.
   void want_tile(int later) { tile_wanted_ = std::max(tile_wanted_, later); }
@@ -207,6 +210,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::map<std::string, int> ns_prices_;
   uint32_t ns_ask_ = 0, ns_sent_ms_ = 0, ns_failed_ms_ = 0;
   std::string ns_asked_;  // the name or the pair of the ask on its way
+  std::string ns_error_;  // what the app said when the last NS ask failed; "" after one that worked
   bool ns_asked_station_ = false;
   void pump_ns(uint32_t now_ms);
   std::vector<Stop> found_;

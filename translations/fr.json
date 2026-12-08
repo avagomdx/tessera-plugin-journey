@@ -66,7 +66,11 @@
     "price": "{p} €",
     "decimal_mark": ",",
     "price_rail": "{price} train",
-    "price_line": "Train : {price} (2e classe, plein tarif, NS)"
+    "price_line": "Train : {price} (2e classe, plein tarif, NS)",
+    "ns_asking": "Train : prix demandé à NS…",
+    "ns_failed": "Train : NS ne répond pas ({why})",
+    "ns_no_station": "Train : NS ne connaît pas {name}",
+    "ns_no_price": "Train : NS ne donne pas de prix"
   },
   "app": {
     "name": "Planificateur de trajets",
