@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 - 2026-12-08
+- The tile follows its size on the grid. The times are as large as they can be while three journeys fit (on a large
+  tile the headline's size, up to six journeys, all asked for). A wide, low tile (a row of the grid) shows a line per
+  journey with the vehicles beside the times when that fits more. A narrow tile (one cell wide) shows the vehicles as
+  icons without their lines and leaves out the duration and the word Change (a tap on the head still changes the route).
+
 ## 0.7.1 - 2026-12-08
 - The list of journeys fills its page: six journeys, each a sixth of the height and the whole width, in two lines as on
   the tile: the times large with the minutes until it leaves (within the hour) at the right, and under them the

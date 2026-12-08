@@ -61,6 +61,8 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // it (Earlier, three a tap). The journeys already there stay; only what is missing is asked (cache.h).
   void want(int later) { later_wanted_ = later; }
   int wanted() const { return later_wanted_; }
+  // A tile tells how many journeys it has rows for (after the first); the largest one counts.
+  void want_tile(int later) { tile_wanted_ = std::max(tile_wanted_, later); }
   void want_before(int count) { before_wanted_ = count; }
   int wanted_before() const { return before_wanted_; }
   // Every journey of a route: the first answer's (`first`) and those the plugin keeps for the route and time (cache.h),
@@ -147,7 +149,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
 
   text::Text *route_{}, *recent_{};
   std::vector<Stop> recent_stops_;
-  int language_ = -1, later_wanted_ = 3;
+  int language_ = -1, later_wanted_ = 0, tile_wanted_ = 3;
   bool from_list_ = false;
   Lit *lit_ = nullptr;
   uint32_t lit_ms_ = 0;

@@ -55,6 +55,12 @@ Journeys tile on that screen shows it.
   between.
 - When Transitous does not answer, the tile keeps the last journeys it had and says they may be old.
 
+## Any size
+
+The tile takes any size from 1x1 to the whole page and lays itself out for it: the times as large as three journeys
+allow (up to six journeys on a large tile), a line per journey on a wide and low tile, and icons without line names on
+a narrow one.
+
 ## More journeys
 
 A tap on a journey on the tile opens a list of up to ten, with the one you tapped in pale blue. Tap one there for its
