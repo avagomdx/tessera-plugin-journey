@@ -931,10 +931,11 @@ class JourneysTile : public tessera::Tile {
 // A tap on a journey opens its steps; Back from them comes here again. More than fit: keys at the right go a page up
 // and down (Tessera does not scroll). While the list is open the plugin asks the planner for more journeys.
 
-class ListCard : public tessera::Card {
+class ListCard : public tessera::Card, public Lit {
  public:
   explicit ListCard(JourneyPlanner *plugin) : plugin_(plugin) {}
   ~ListCard() override {
+    plugin_->forget(this);
     plugin_->want(0);
     plugin_->want_before(0);
   }
@@ -966,7 +967,7 @@ class ListCard : public tessera::Card {
     for (int i = 0; i < count_; i++) {
       Row &r = rows_[i];
       const int y = i * row_h_;
-      r.fill = ui::block(c.parent, theme::ACCENT_TINT);
+      r.fill = ui::block(c.parent, theme::TRACK);
       lv_obj_set_pos(r.fill, 0, y + ui::px(2));
       lv_obj_set_size(r.fill, room_, row_h_ - ui::px(4));
       lv_obj_set_style_radius(r.fill, ui::px(12), 0);
@@ -1037,10 +1038,21 @@ class ListCard : public tessera::Card {
     const size_t n = static_cast<size_t>(page_ * count_ + i);
     if (at.y < 0 || i >= count_ || n >= shown_.size()) return;
     const Journey &j = shown_[n];
+    // The row lights up grey, as a key does; its steps open when it goes back (unlight, the plugin's next interval).
     plugin_->choose(tile_, j.departs());
+    if (pressed_ >= 0) shown(rows_[pressed_].fill, false);
+    pressed_ = i;
+    opening_title_ = clock_of(j.departs()) + arrow(Font::TITLE) + clock_of(j.arrives());
+    shown(rows_[i].fill, true);
+    plugin_->lit(this, millis());
+  }
+
+  void unlight() override {
+    if (pressed_ < 0) return;
+    shown(rows_[pressed_].fill, false);
+    pressed_ = -1;
     plugin_->set_from_list(true);
-    tessera::open_card(plugin_->plugin_id(), "trip", "", tile_,
-                       clock_of(j.departs()) + arrow(Font::TITLE) + clock_of(j.arrives()));
+    tessera::open_card(plugin_->plugin_id(), "trip", "", tile_, opening_title_);
   }
 
   void on_theme() override { paint(); }
@@ -1097,7 +1109,6 @@ class ListCard : public tessera::Card {
 
   void paint() {
     if (!up_) return;
-    const uint32_t chosen = plugin_->chosen(tile_);
     const std::string &wait = plugin_->changed() ? plugin_->screen_wait() : std::string();
     ui::set_text(note_, shown_.empty() ? T(plugin_, !wait.empty() ? (wait == "failed" ? "failed" : "waiting") : "none")
                                        : "");
@@ -1106,7 +1117,7 @@ class ListCard : public tessera::Card {
       Row &r = rows_[i];
       const size_t n = static_cast<size_t>(page_ * count_ + i);
       const Journey *j = n < shown_.size() ? &shown_[n] : nullptr;
-      shown(r.fill, j && j->departs() == chosen);
+      shown(r.fill, i == pressed_);
       shown(r.line, j && n + 1 < shown_.size() && i + 1 < count_);
       for (lv_obj_t *o : {r.times, r.duration, r.more, r.clock}) shown(o, j != nullptr);
       for (int k = 0; k < MAX_MARKS; k++) {
@@ -1226,6 +1237,8 @@ class ListCard : public tessera::Card {
   JourneyPlanner *plugin_;
   int tile_ = -1, w_ = 0, h_ = 0, row_h_ = 1, key_ = 0, key_w_ = 0, count_ = 1, page_ = 0, room_ = 1, chip_h_ = 1;
   Font times_font_ = Font::BODY_LARGE;
+  int pressed_ = -1;  // the row tapped, grey until its steps open
+  std::string opening_title_;
   bool arrows_ = true;
   bool icons_ = true;
   uint32_t version_ = 0, minute_ = 0;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 - 2026-12-08
+- In the list a journey lights up grey when tapped, as a key does, and its steps open a moment later. The journey
+  tapped on the tile is no longer marked in pale blue.
+
 ## 0.8.0 - 2026-12-08
 - The tile follows its size on the grid. The times are as large as they can be while three journeys fit (on a large
   tile the headline's size, up to six journeys, all asked for). A wide, low tile (a row of the grid) shows a line per
