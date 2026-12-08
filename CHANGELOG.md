@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 - 2026-12-08
+- The list of journeys has Earlier and Later, as a route planner app has: on its first page the key at the top asks for
+  three journeys before the first (while they can still be made), on its last page the key at the foot for five more.
+- The tile's head names the stops without their town ("De Wijngaard → Utrecht Centraal"), so the route fits.
+- A search for a stop starts with the stops chosen last on this screen (five, newest first): a tap takes one without
+  typing.
+
 ## 0.5.1 - 2026-12-07
 - Fixed: "The planner does not answer" after opening the list of journeys. Tessera's app answers at most 20 asks of a
   plugin a minute and refused the rest; the plugin now keeps under that itself (the route's journeys first, the ones

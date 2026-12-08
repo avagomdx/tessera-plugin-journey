@@ -59,6 +59,12 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // How many journeys to ask for after the first: three for the tile, more while the list of journeys is open.
   // More than before goes on from where the last round stopped, without asking the ones there again.
   void want(int later);
+  int wanted() const { return later_wanted_; }
+  // The list's "Earlier": the journeys before the first, `count` of them (three more a tap; 0 when the list closes),
+  // asked one at a time with "arrive by" the first one's arrival.
+  void want_before(int count);
+  int wanted_before() const { return before_wanted_; }
+  const std::vector<std::vector<Leg>> &before(const Route &route, uint32_t arrival);
   // The list opened the steps of a journey: Back from them goes to the list again.
   bool from_list() const { return from_list_; }
   void set_from_list(bool on) { from_list_ = on; }
@@ -76,6 +82,12 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   void setup() override;
   float get_setup_priority() const override { return setup_priority::DATA; }
   void set_route(text::Text *route) { route_ = route; }
+  void set_recent(text::Text *recent) { recent_ = recent; }
+
+  // The stops chosen last on the screen, newest first (at most RECENT), kept in the text entity "Journey recent stops".
+  static constexpr size_t RECENT = 5;
+  const std::vector<Stop> &recent_stops() const { return recent_stops_; }
+  void remember_stop(const Stop &stop);
   void on_interval(uint32_t now_ms) override;
   void on_message(JsonObjectConst message) override;
 
@@ -141,7 +153,8 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   void save();
   void ask_trips();
 
-  text::Text *route_{};
+  text::Text *route_{}, *recent_{};
+  std::vector<Stop> recent_stops_;
   int language_ = -1, later_wanted_ = 3;
   bool from_list_ = false;
   Lit *lit_ = nullptr;
@@ -173,6 +186,11 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::vector<uint32_t> asks_ms_;
   bool trips_due_ = false;
   uint32_t later_due_ = 0, after_due_ = 0, later_resume_ = 0, later_sent_ms_ = 0, after_sent_ms_ = 0;
+  Route before_route_;
+  std::string before_key_;
+  std::vector<std::vector<Leg>> before_legs_;
+  uint32_t before_ask_ = 0, before_due_ = 0, before_sent_ms_ = 0, before_resume_ = 0;
+  int before_wanted_ = 0;
   void ask_after(uint32_t after);
   Route after_route_;
   std::string after_key_;

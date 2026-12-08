@@ -60,7 +60,9 @@
     "list_title": "Prochains trajets",
     "tram_letter": "T",
     "metro_letter": "M",
-    "ferry_letter": "B"
+    "ferry_letter": "B",
+    "earlier": "Plus tôt",
+    "later": "Plus tard"
   },
   "app": {
     "name": "Planificateur de trajets",

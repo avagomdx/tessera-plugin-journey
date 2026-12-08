@@ -227,6 +227,14 @@ static std::string when_text(const tessera::Plugin *plugin, uint32_t when) {
   return day + " " + clock_of(when);
 }
 
+// A stop's name without its town, for the tile's head where room is short: "Doorn, De Wijngaard" is "De Wijngaard"
+// (the planner writes the town first, before a comma). A name without one stays whole.
+static std::string short_stop(const std::string &name) {
+  const size_t comma = name.rfind(", ");
+  if (comma == std::string::npos || comma + 2 >= name.size()) return name;
+  return name.substr(comma + 2);
+}
+
 // The list's title: "Next journeys", or the time chosen ("Leave Tomorrow 7:30").
 static std::string list_title(const JourneyPlanner *plugin) {
   const uint32_t when = plugin->when();
@@ -278,6 +286,22 @@ static Stop stop_of(JsonVariantConst pick) {
 // The text entity holds "from id|from name|to id|to name".
 void JourneyPlanner::load() {
   loaded_ = true;
+  // The recent stops: "id|name|id|name|...".
+  if (recent_) {
+    std::vector<std::string> parts;
+    std::string part;
+    for (char ch : recent_->state) {
+      if (ch == '|') {
+        parts.push_back(part);
+        part.clear();
+      } else {
+        part += ch;
+      }
+    }
+    parts.push_back(part);
+    for (size_t i = 0; i + 1 < parts.size() && recent_stops_.size() < RECENT; i += 2)
+      if (!parts[i].empty()) recent_stops_.push_back({parts[i], parts[i + 1]});
+  }
   if (!route_) return;
   std::vector<std::string> parts;
   std::string part;
@@ -305,6 +329,28 @@ void JourneyPlanner::set_screen_route(const Route &route) {
   version_++;
   save();
   tessera::refresh();
+}
+
+void JourneyPlanner::remember_stop(const Stop &stop) {
+  if (stop.id.empty()) return;
+  recent_stops_.erase(std::remove_if(recent_stops_.begin(), recent_stops_.end(),
+                                     [&](const Stop &s) { return s.id == stop.id; }),
+                      recent_stops_.end());
+  recent_stops_.insert(recent_stops_.begin(), stop);
+  if (recent_stops_.size() > RECENT) recent_stops_.resize(RECENT);
+  if (!recent_) return;
+  // As many as fit the entity's 255 characters, newest first.
+  auto clean = [](std::string text, size_t most) {
+    std::replace(text.begin(), text.end(), '|', '/');
+    return text.substr(0, most);
+  };
+  std::string value;
+  for (const Stop &s : recent_stops_) {
+    const std::string part = clean(s.id, 60) + "|" + clean(s.name, 40);
+    if (value.size() + part.size() + 1 > 255) break;
+    value += (value.empty() ? "" : "|") + part;
+  }
+  recent_->make_call().set_value(value).perform();
 }
 
 void JourneyPlanner::set_when(int tile, uint32_t when, bool arrive) {
@@ -385,6 +431,17 @@ void JourneyPlanner::pump() {
     later_sent_ms_ = now_ms;
     later_round_++;
   }
+  if (before_ask_ && now_ms - before_sent_ms_ > 20000) before_ask_ = 0;
+  if (before_due_ && !before_ask_ && spend(false)) {
+    JsonDocument request;
+    request["ask"] = "fetch:trips_by";
+    request["data"]["from"] = before_route_.from.id;
+    request["data"]["to"] = before_route_.to.id;
+    request["data"]["time"] = iso_time(before_due_);
+    before_due_ = 0;
+    before_ask_ = tessera::send(this, request.as<JsonObjectConst>());
+    before_sent_ms_ = now_ms;
+  }
   if (after_due_ && !after_ask_ && spend(false)) {
     JsonDocument request;
     request["ask"] = "fetch:trips_later";
@@ -396,6 +453,41 @@ void JourneyPlanner::pump() {
     after_sent_ms_ = now_ms;
     after_round_++;
   }
+}
+
+void JourneyPlanner::want_before(int count) {
+  const bool more = count > before_wanted_;
+  before_wanted_ = count;
+  if (!count) {
+    before_legs_.clear();
+    before_key_.clear();
+    before_due_ = 0;
+    before_resume_ = 0;
+    return;
+  }
+  // Go on from the earliest that came.
+  if (more && before_resume_ && !before_ask_ && !before_due_) {
+    before_due_ = before_resume_;
+    before_resume_ = 0;
+    pump();
+  }
+}
+
+const std::vector<std::vector<Leg>> &JourneyPlanner::before(const Route &route, uint32_t arrival) {
+  static const std::vector<std::vector<Leg>> none;
+  if (!route.valid() || !arrival || !before_wanted_) return none;
+  // Another first journey (the list moved on): start again before it.
+  const std::string key = route.from.id + "|" + route.to.id + "|" + std::to_string(arrival);
+  if (key != before_key_) {
+    before_key_ = key;
+    before_route_ = route;
+    before_legs_.clear();
+    before_ask_ = 0;
+    before_resume_ = 0;
+    before_due_ = arrival - 60;
+    pump();
+  }
+  return before_legs_;
 }
 
 void JourneyPlanner::want(int later) {
@@ -552,6 +644,19 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     }
     if (after_round_ == 1 || !legs.empty()) after_legs_ = after_next_;
     if (!legs.empty() && latest_end <= when_ && after_round_ < 3) ask_after(last + 60);
+  } else if (re && re == before_ask_) {
+    // One journey before the earliest: keep it, and ask for the one before it until there are as many as wanted.
+    before_ask_ = 0;
+    const std::vector<Leg> legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : std::vector<Leg>();
+    uint32_t first_end = 0;
+    for (const Journey &j : journeys_of(legs)) first_end = first_end ? std::min(first_end, j.arrives()) : j.arrives();
+    if (!legs.empty()) before_legs_.push_back(legs);
+    const bool more = first_end > 60 && static_cast<int>(before_legs_.size()) < before_wanted_;
+    before_resume_ = first_end > 60 && !more ? first_end - 60 : 0;
+    if (more) {
+      before_due_ = first_end - 60;
+      pump();
+    }
   } else if (re && re == search_ask_) {
     found_.clear();
     if (ok) {
@@ -713,7 +818,8 @@ class JourneysTile : public tessera::Tile {
     const Route route = plugin_->route(tile_);
     const bool screen = plugin_->changed();
     std::string head = name_;
-    if (head.empty() || screen) head = route.valid() ? route.from.name + arrow(Font::BODY) + route.to.name : std::string();
+    if (head.empty() || screen)
+      head = route.valid() ? short_stop(route.from.name) + arrow(Font::BODY) + short_stop(route.to.name) : std::string();
     // A time chosen on the screen: the head starts with it, in the screen's blue ("Tomorrow 07:30 · ...").
     const uint32_t when = plugin_->when();
     if (when)
@@ -972,7 +1078,10 @@ class JourneysTile : public tessera::Tile {
 class ListCard : public tessera::Card {
  public:
   explicit ListCard(JourneyPlanner *plugin) : plugin_(plugin) {}
-  ~ListCard() override { plugin_->want(3); }
+  ~ListCard() override {
+    plugin_->want(3);
+    plugin_->want_before(0);
+  }
 
   void open(const tessera::CardContext &c) override {
     tile_ = c.tile;
@@ -983,8 +1092,11 @@ class ListCard : public tessera::Card {
     icons_ = ui::covers(ui::icon(ICON_BUS) + ui::icon(ICON_TRAIN), Font::ICON_SMALL);
     row_h_ = std::max(ui::line_height(Font::BODY_LARGE), ui::line_height(Font::ICON_SMALL)) + ui::px(14);
     key_ = std::max(ui::mm(9), row_h_);
+    // The keys at the right: a page up and down, or Earlier and Later at the ends; as wide as the longer word.
+    key_w_ = std::max(key_, std::max(ui::text_width(T(plugin_, "earlier"), Font::BODY),
+                                     ui::text_width(T(plugin_, "later"), Font::BODY)) + ui::px(16));
     count_ = std::max(1, std::min(MAX_ROWS, h_ / row_h_));
-    room_ = w_ - key_ - ui::px(8);
+    room_ = w_ - key_w_ - ui::px(8);
     times_w_ = ui::text_width("00:00" + arrow(Font::BODY_LARGE) + "00:00", Font::BODY_LARGE) + ui::px(10);
     for (int i = 0; i < count_; i++) {
       Row &r = rows_[i];
@@ -1009,21 +1121,16 @@ class ListCard : public tessera::Card {
     }
     up_ = ui::block(c.parent, theme::RAISED);
     down_ = ui::block(c.parent, theme::RAISED);
-    lv_obj_set_size(up_, key_, key_);
-    lv_obj_set_size(down_, key_, key_);
-    lv_obj_set_pos(up_, w_ - key_, 0);
-    lv_obj_set_pos(down_, w_ - key_, h_ - key_);
+    lv_obj_set_size(up_, key_w_, key_);
+    lv_obj_set_size(down_, key_w_, key_);
+    lv_obj_set_pos(up_, w_ - key_w_, 0);
+    lv_obj_set_pos(down_, w_ - key_w_, h_ - key_);
+    lv_obj_set_style_radius(up_, ui::px(12), 0);
+    lv_obj_set_style_radius(down_, ui::px(12), 0);
     up_label_ = ui::label(c.parent, Font::TITLE, theme::INK);
     down_label_ = ui::label(c.parent, Font::TITLE, theme::INK);
-    const bool arrows = ui::covers("▲▼", Font::TITLE);
-    ui::set_text(up_label_, arrows ? "▲" : "^");
-    ui::set_text(down_label_, arrows ? "▼" : "v");
-    for (lv_obj_t *label : {up_label_, down_label_}) {
-      lv_obj_set_size(label, key_, ui::line_height(Font::TITLE));
-      lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    }
-    lv_obj_set_pos(up_label_, w_ - key_, (key_ - ui::line_height(Font::TITLE)) / 2);
-    lv_obj_set_pos(down_label_, w_ - key_, h_ - key_ + (key_ - ui::line_height(Font::TITLE)) / 2);
+    arrows_ = ui::covers("▲▼", Font::TITLE);
+    for (lv_obj_t *label : {up_label_, down_label_}) lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     note_ = ui::label(c.parent, Font::BODY_LARGE, theme::MUTED);
     lv_obj_set_pos(note_, ui::px(8), (row_h_ - ui::line_height(Font::BODY_LARGE)) / 2);
     lv_obj_set_size(note_, room_ - ui::px(16), ui::line_height(Font::BODY_LARGE));
@@ -1043,9 +1150,14 @@ class ListCard : public tessera::Card {
 
   void on_tap() override {
     const auto at = tessera::tap_point();
-    if (at.x >= w_ - key_) {
-      if (at.y >= 0 && at.y < key_ && page_ > 0) page_--;
-      else if (at.y >= h_ - key_ && page_ + 1 < pages()) page_++;
+    if (at.x >= w_ - key_w_) {
+      if (at.y >= 0 && at.y < key_) {
+        if (page_ > 0) page_--;
+        else if (earlier()) plugin_->want_before(plugin_->wanted_before() + 3);  // three more before the first
+      } else if (at.y >= h_ - key_) {
+        if (page_ + 1 < pages()) page_++;
+        else if (plugin_->wanted() < MOST) plugin_->want(std::min(MOST, plugin_->wanted() + 5));  // five more after
+      }
       paint();
       return;
     }
@@ -1062,7 +1174,27 @@ class ListCard : public tessera::Card {
   void on_theme() override { paint(); }
 
  private:
-  static constexpr int MAX_ROWS = 10, MAX_MARKS = 3, MORE = 9;
+  static constexpr int MAX_ROWS = 10, MAX_MARKS = 3, MORE = 9, MOST = 19;
+
+  // Earlier journeys can still be made: the first one leaves ten minutes or more from now.
+  bool earlier() const {
+    const uint32_t now = tessera::epoch();
+    return !shown_.empty() && now && shown_.front().departs() > now + 600;
+  }
+
+  // A key at the right: a page up or down (an arrow), or a word at the end of the list (Earlier, Later); hidden for none.
+  void key(lv_obj_t *block, lv_obj_t *label, int y, const char *arrow, const char *word) {
+    const bool show = arrow || word;
+    shown(block, show);
+    shown(label, show);
+    if (!show) return;
+    const Font f = arrow ? Font::TITLE : Font::BODY;
+    ui::set_font(label, f);
+    ui::set_text(label, arrow ? arrow : word);
+    ui::set_color(label, arrow ? theme::INK : theme::ACCENT);
+    lv_obj_set_size(label, key_w_, ui::line_height(f));
+    lv_obj_set_pos(label, w_ - key_w_, y + (key_ - ui::line_height(f)) / 2);
+  }
   struct Row {
     lv_obj_t *fill{}, *times{}, *duration{}, *more{}, *line{};
     lv_obj_t *icons[MAX_MARKS] = {}, *names[MAX_MARKS] = {};
@@ -1074,8 +1206,22 @@ class ListCard : public tessera::Card {
     const uint32_t now = tessera::epoch();
     minute_ = now / 60;
     const Route route = plugin_->route(tile_);
-    std::vector<Journey> all =
-        journeys_with_later(plugin_->changed() ? plugin_->screen_legs() : own_legs_, plugin_, route);
+    const std::vector<Leg> &first = plugin_->changed() ? plugin_->screen_legs() : own_legs_;
+    std::vector<Journey> all = journeys_with_later(first, plugin_, route);
+    // Earlier: the journeys that arrive before the first one of the planner's first answer.
+    if (plugin_->wanted_before() > 0) {
+      uint32_t first_end = 0;
+      for (const Journey &j : journeys_of(first)) first_end = first_end ? std::min(first_end, j.arrives()) : j.arrives();
+      for (const std::vector<Leg> &answer : plugin_->before(route, first_end))
+        for (Journey &j : journeys_of(answer)) all.push_back(std::move(j));
+      std::stable_sort(all.begin(), all.end(),
+                       [](const Journey &a, const Journey &b) { return a.departs() < b.departs(); });
+      all.erase(std::unique(all.begin(), all.end(),
+                            [](const Journey &a, const Journey &b) {
+                              return a.departs() == b.departs() && a.arrives() == b.arrives();
+                            }),
+                all.end());
+    }
     shown_.clear();
     for (Journey &j : all)
       if (!now || j.departs() + 30 >= now) shown_.push_back(std::move(j));
@@ -1165,17 +1311,16 @@ class ListCard : public tessera::Card {
       lv_obj_set_size(r.more, std::max(1, ui::text_width("+9", Font::BODY) + ui::px(4)), ui::line_height(Font::BODY));
       lv_obj_set_pos(r.more, x, y + (row_h_ - ui::line_height(Font::BODY)) / 2);
     }
+    // Up a page, or Earlier on the first; down a page, or Later on the last.
     const bool up = page_ > 0, down = page_ + 1 < pages();
-    shown(up_, up);
-    shown(up_label_, up);
-    shown(down_, down);
-    shown(down_label_, down);
-    ui::set_color(up_label_, theme::INK);
-    ui::set_color(down_label_, theme::INK);
+    key(up_, up_label_, 0, up ? (arrows_ ? "▲" : "^") : nullptr, !up && earlier() ? T(plugin_, "earlier") : nullptr);
+    key(down_, down_label_, h_ - key_, down ? (arrows_ ? "▼" : "v") : nullptr,
+        !down && plugin_->wanted() < MOST && !shown_.empty() ? T(plugin_, "later") : nullptr);
   }
 
   JourneyPlanner *plugin_;
-  int tile_ = -1, w_ = 0, h_ = 0, row_h_ = 1, key_ = 0, count_ = 1, page_ = 0, room_ = 1, times_w_ = 1;
+  int tile_ = -1, w_ = 0, h_ = 0, row_h_ = 1, key_ = 0, key_w_ = 0, count_ = 1, page_ = 0, room_ = 1, times_w_ = 1;
+  bool arrows_ = true;
   bool icons_ = true;
   uint32_t version_ = 0, minute_ = 0;
   std::vector<Leg> own_legs_;
@@ -1665,12 +1810,22 @@ class RouteCard : public tessera::Card, public Lit {
     show(View::SEARCH);
   }
 
+  // What the search offers to tap: the stops found for what is typed, or before anything is typed the recent ones.
+  const std::vector<Stop> &offer() const {
+    static const std::vector<Stop> none;
+    if (typed_.empty()) return plugin_->recent_stops();
+    if (typed_.size() < 2 || typed_ != asked_ || plugin_->search_wait() != "") return none;
+    return plugin_->found();
+  }
+
   void tap_search(int x, int y) {
     // A stop found: take it.
     if (y >= results_y_ && y < results_y_ + rows_ * result_h_) {
       const size_t i = static_cast<size_t>((y - results_y_) / result_h_);
-      if (i < plugin_->found().size() && !typed_.empty()) {
-        (editing_from_ ? draft_.from : draft_.to) = plugin_->found()[i];
+      const std::vector<Stop> &offered = offer();
+      if (i < offered.size()) {
+        plugin_->remember_stop(offered[i]);
+        (editing_from_ ? draft_.from : draft_.to) = offered[i];
         if (draft_.valid()) plugin_->set_screen_route(draft_);
         show(View::ROUTE);
       }
@@ -1980,7 +2135,11 @@ class RouteCard : public tessera::Card, public Lit {
     for (int i = 0; i < rows_; i++) {
       std::string text;
       bool quiet = false;
-      if (typed_.size() < 2) {
+      if (typed_.empty() && !plugin_->recent_stops().empty()) {
+        // Nothing typed yet: the stops chosen last, under a quiet word.
+        const auto &recent = plugin_->recent_stops();
+        if (static_cast<size_t>(i) < recent.size()) text = recent[i].name;
+      } else if (typed_.size() < 2) {
         if (i == 0) text = T(plugin_, "type_more");
         quiet = true;
       } else if (typed_ != asked_ || wait == "waiting") {

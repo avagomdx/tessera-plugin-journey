@@ -60,7 +60,9 @@
     "list_title": "Prossimi viaggi",
     "tram_letter": "T",
     "metro_letter": "M",
-    "ferry_letter": "T"
+    "ferry_letter": "T",
+    "earlier": "Prima",
+    "later": "Dopo"
   },
   "app": {
     "name": "Pianificatore di viaggi",

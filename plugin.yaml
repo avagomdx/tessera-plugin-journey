@@ -14,5 +14,18 @@ text:
     max_length: 255
     mode: text
 
+# The stops chosen last on the screen ("id|name|id|name|..."), newest first, offered before anything is typed in a
+# search.
+  - platform: template
+    id: journey_planner_recent
+    name: "Journey recent stops"
+    internal: true
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 255
+    mode: text
+
 journey_planner:
   route: journey_planner_route
+  recent: journey_planner_recent

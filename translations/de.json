@@ -60,7 +60,9 @@
     "list_title": "Nächste Verbindungen",
     "tram_letter": "T",
     "metro_letter": "U",
-    "ferry_letter": "F"
+    "ferry_letter": "F",
+    "earlier": "Früher",
+    "later": "Später"
   },
   "app": {
     "name": "Reiseplaner",
