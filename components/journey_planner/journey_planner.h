@@ -66,8 +66,11 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // asked once a station and a pair of stations and kept. PRICE_WAIT while it is being asked, PRICE_NONE for none (no
   // train, a station NS does not know, no key).
   static constexpr int PRICE_WAIT = -1, PRICE_NONE = -2;
-  void set_ns(bool on) {
-    if (on) ns_on_ = true;
+  // A tile with Show NS prices on and its NS API key (the first such tile's key counts).
+  void set_ns(bool on, const std::string &key) {
+    if (!on || key.empty()) return;
+    ns_on_ = true;
+    if (ns_key_.empty()) ns_key_ = key;
   }
   bool ns_on() const { return ns_on_; }
   int rail_price(const Journey &j);
@@ -199,6 +202,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // PRICE_NONE, or WANTED), one ask at a time, half a minute apart after one failed.
   static constexpr int WANTED = -3;
   bool ns_on_ = false;
+  std::string ns_key_;
   std::map<std::string, std::string> ns_codes_;
   std::map<std::string, int> ns_prices_;
   uint32_t ns_ask_ = 0, ns_sent_ms_ = 0, ns_failed_ms_ = 0;

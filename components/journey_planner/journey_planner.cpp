@@ -539,6 +539,7 @@ void JourneyPlanner::pump_ns(uint32_t now_ms) {
     }
   }
   if (request["ask"].isNull()) return;
+  request["data"]["key"] = ns_key_;
   spend(false);
   ns_ask_ = tessera::send(this, request.as<JsonObjectConst>());
   ns_sent_ms_ = now_ms;
@@ -677,7 +678,7 @@ class JourneysTile : public tessera::Tile {
     walk_ = c.options["walk"] | 0;
     late_ = c.options["late"] | true;
     plugin_->set_language(c.options["language"] | "auto");
-    plugin_->set_ns(c.options["ns_prices"] | false);
+    plugin_->set_ns(c.options["ns_prices"] | false, c.options["ns_key"] | "");
     name_ = c.name ? c.name : "";
     plugin_->remember(tile_, Route{stop_of(c.options["from"]), stop_of(c.options["to"])});
     icons_ = ui::covers(ui::icon(ICON_BUS) + ui::icon(ICON_TRAIN) + ui::icon(ICON_ARROW), Font::ICON_SMALL);

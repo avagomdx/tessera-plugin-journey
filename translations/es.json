@@ -94,7 +94,7 @@
     "lang_es": "Español",
     "lang_it": "Italiano",
     "ns_key": "Clave API de NS",
-    "ns_key_hint": "Para precios de tren: la clave principal del producto Ns-App en apiportal.ns.nl, guardada en la app, nunca en la pantalla. ¿Sin clave? Escribe un guion (-): sin precios.",
+    "ns_key_hint": "Para precios de tren: la clave principal del producto Ns-App en apiportal.ns.nl. Se guarda con el mosaico: quien pueda abrir el editor puede verla.",
     "ns_prices": "Mostrar precios de NS",
     "ns_prices_hint": "El precio del tramo en tren de cada viaje (2ª clase, solo ida, tarifa completa), de NS. Necesita la clave API de NS del plugin."
   }

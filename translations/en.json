@@ -94,7 +94,7 @@
     "lang_es": "Español",
     "lang_it": "Italiano",
     "ns_key": "NS API key",
-    "ns_key_hint": "For train prices: the primary key of the product Ns-App at apiportal.ns.nl, kept in the app, never on the screen. No key? Type a dash (-): prices stay off.",
+    "ns_key_hint": "For train prices: the primary key of the product Ns-App at apiportal.ns.nl. It is kept with the tile, so anyone who can open the editor can see it.",
     "ns_prices": "Show NS prices",
     "ns_prices_hint": "The price of the train part of each journey (second class, one way, full fare), from NS. Needs the NS API key of the plugin."
   }

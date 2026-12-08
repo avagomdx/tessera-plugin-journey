@@ -2,7 +2,7 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.10.1
+version: 0.11.0
 # 0.27: twelve fields per leg (eight before 0.27).
 api: "0.27"
 icon: train
@@ -19,11 +19,6 @@ permissions:
   network: [api.transitous.org, gateway.apiportal.ns.nl]
 attributes: [cloud]
 privacy: https://github.com/avagomdx/tessera-plugin-journey#privacy
-
-# The key of the NS API (apiportal.ns.nl, the product Ns-App), for train prices. The app asks every input before it adds
-# the plugin, so someone without a key types a dash: NS is asked only with the tile's option Show NS prices on.
-inputs:
-  - { id: ns_key, kind: secret, scope: all, label: ns_key, hint: ns_key_hint }
 
 tiles:
   - id: journeys
@@ -43,6 +38,7 @@ tiles:
       - { id: walk, kind: number, min: 0, max: 30, step: 1, unit: min, default: 0, label: walk, hint: walk_hint }
       - { id: late, kind: toggle, default: true, label: late, hint: late_hint }
       - { id: ns_prices, kind: toggle, default: false, label: ns_prices, hint: ns_prices_hint }
+      - { id: ns_key, kind: text, default: "", label: ns_key, hint: ns_key_hint }
       - id: language
         kind: choice
         default: auto
@@ -173,13 +169,13 @@ fetch:
         plan: { path: scheduledStartTime, as: epoch }
         end: { path: endTime, as: epoch }
       limit: 12
-  # NS (only with the tile's option NS prices and a key): a station's code by its name, as the planner names it, and
+  # NS (only with the tile's options Show NS prices and NS API key; the screen sends the key with each ask): a station's code by its name, as the planner names it, and
   # the price of a train journey between two stations (second class, one way, one adult). Both change seldom: kept a
   # week.
   - id: ns_station
-    asked: [q]
+    asked: [q, key]
     url: https://gateway.apiportal.ns.nl/reisinformatie-api/api/v2/stations?q={q}&limit=1
-    headers: { Ocp-Apim-Subscription-Key: "{ns_key}" }
+    headers: { Ocp-Apim-Subscription-Key: "{key}" }
     every: 7d
     map:
       items: "$.payload[*]"
@@ -188,9 +184,9 @@ fetch:
         uic: UICCode
       limit: 1
   - id: ns_price
-    asked: [from, to]
+    asked: [from, to, key]
     url: https://gateway.apiportal.ns.nl/reisinformatie-api/api/v3/price?fromStation={from}&toStation={to}&travelClass=SECOND_CLASS&travelType=single&adults=1
-    headers: { Ocp-Apim-Subscription-Key: "{ns_key}" }
+    headers: { Ocp-Apim-Subscription-Key: "{key}" }
     every: 7d
     map:
       items: "$.payload.prices[*]"

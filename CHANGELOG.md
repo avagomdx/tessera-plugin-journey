@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0 - 2026-12-09
+- The NS API key is a tile option beside Show NS prices, no longer a field Tessera asks when the plugin is added: the
+  plugin goes on a screen without one. The key is kept with the tile, so anyone who can open the editor can see it.
+
 ## 0.10.1 - 2026-12-09
 - Tessera asks every input before it adds a plugin, so the NS API key cannot stay empty: without a key, type a dash
   (-). NS is asked only with Show NS prices on.

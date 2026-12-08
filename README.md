@@ -79,9 +79,10 @@ run `python3 tools/build_words.py` and commit `components/journey_planner/words.
 The price of the train part of each journey: second class, one way, full fare, as NS gives it. Optional:
 
 1. Make an account at apiportal.ns.nl and subscribe to the free product **Ns-App**; copy its primary key.
-2. In Tessera, fill in **NS API key** for this plugin (the app keeps it; it never reaches the screen). Tessera asks
-   for it when the plugin is added; without a key, type a dash (-) there and leave Show NS prices off.
-3. Turn on **Show NS prices** in the tile's options.
+2. In the tile's options, turn on **Show NS prices** and fill in **NS API key**.
+
+The key is kept with the tile, like its other options: anyone who can open the editor can see it, and the screen sends
+it with each question for a price. That is fine for the free NS key; do not use a key you also use elsewhere.
 
 The price then stands beside the duration in the list (and on a wide tile), and under the steps. A journey with a bus
 or a tram as well says "train": NS prices only trains. Station codes and prices are asked once and kept.
@@ -113,6 +114,6 @@ Tessera (the app in Home Assistant, not the screen) asks `api.transitous.org` fo
 editor or on the screen's keyboard, and for the journeys between the two stops you chose. Transitous sees the address of your Home Assistant and
 those stops, nothing else. No key, account or personal data is sent to Transitous.
 
-With **Show NS prices** on, the app also asks NS (gateway.apiportal.ns.nl), with your NS API key, for the code of each
+With **Show NS prices** on, the app also asks NS (gateway.apiportal.ns.nl), with the tile's NS API key, for the code of each
 station a train of your journeys stops at (by its name) and for the price between two stations. NS sees those
 stations and your key, nothing else.
