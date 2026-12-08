@@ -2,7 +2,7 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.11.1
+version: 0.12.0
 # 0.27: twelve fields per leg (eight before 0.27).
 api: "0.27"
 icon: train
@@ -124,7 +124,8 @@ fetch:
       fields:
         id: id
         name: name
-      limit: 5
+        kind: "modes[0]"
+      limit: 12
   # The journey after the ones a tile has: the screen asks it with the time after its last journey, and again after
   # that one, until the tile has four.
   - id: trips_later

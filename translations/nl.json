@@ -70,7 +70,13 @@
     "ns_asking": "Trein: prijs wordt bij NS opgevraagd…",
     "ns_failed": "Trein: NS antwoordt niet ({why})",
     "ns_no_station": "Trein: NS kent {name} niet",
-    "ns_no_price": "Trein: NS geeft geen prijs"
+    "ns_no_price": "Trein: NS geeft geen prijs",
+    "ns_no_key": "NS-prijzen: vul de NS API-sleutel in bij de tegelopties",
+    "ns_checking": "NS-prijzen: verbinding controleren…",
+    "ns_connected": "NS-prijzen: verbonden",
+    "ns_status_failed": "NS-prijzen: geen verbinding ({why})",
+    "hide_keys": "Verberg",
+    "show_keys": "Toetsenbord"
   },
   "app": {
     "name": "Reisplanner",

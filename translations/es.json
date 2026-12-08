@@ -70,7 +70,13 @@
     "ns_asking": "Tren: pidiendo el precio a NS…",
     "ns_failed": "Tren: NS no responde ({why})",
     "ns_no_station": "Tren: NS no conoce {name}",
-    "ns_no_price": "Tren: NS no da precio"
+    "ns_no_price": "Tren: NS no da precio",
+    "ns_no_key": "Precios NS: pon la clave API de NS en las opciones del mosaico",
+    "ns_checking": "Precios NS: comprobando la conexión…",
+    "ns_connected": "Precios NS: conectado",
+    "ns_status_failed": "Precios NS: sin conexión ({why})",
+    "hide_keys": "Ocultar",
+    "show_keys": "Teclado"
   },
   "app": {
     "name": "Planificador de viajes",

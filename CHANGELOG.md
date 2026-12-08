@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0 - 2026-12-09
+- Fixed: the list sometimes stayed short. When the planner answered with a journey that was already there, the plugin
+  threw the answer away and asked the same again, over and over, which used up the minute's asks (also those of NS).
+  Such an answer now stays, and the next ask goes further on. (tests/test_cache.cpp has a planner that does this.)
+- The route card says how the connection with NS is: connected, checking, no key, or no connection (with what the app
+  said). The plugin checks the key at once with one ask.
+- Searching a stop: each stop found has the icon of what it is, as in the steps (a train for a station, a bus for a
+  bus stop); up to twelve, a page at a time with keys at the right; a key beside what is typed hides the keyboard for
+  more of them, and shows it again. The stops chosen last keep their icon too.
+
 ## 0.11.1 - 2026-12-09
 - Under the steps of a journey with a train, a line says why it has no price yet: NS is being asked, NS does not answer
   (with what the app said: failed, refused, not_filled), NS does not know a station, or gives no price.

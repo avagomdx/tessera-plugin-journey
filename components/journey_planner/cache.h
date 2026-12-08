@@ -124,20 +124,8 @@ class JourneyCache {
     const std::vector<Journey> base = journeys_of(first);
     if (base.empty() || !now) return false;
     drop_gone(now, now_ms);
-    // A slot that only holds journeys of the first answer (the first answer moved on to them) is not needed: the first
-    // answer is kept fresh elsewhere.
-    slots_.erase(std::remove_if(slots_.begin(), slots_.end(),
-                                [&](const Slot &s) {
-                                  if (s.journeys.empty()) return false;
-                                  for (const Journey &j : s.journeys) {
-                                    bool in_base = false;
-                                    for (const Journey &b : base)
-                                      if (b.departs() == j.departs() && b.arrives() == j.arrives()) in_base = true;
-                                    if (!in_base) return false;
-                                  }
-                                  return true;
-                                }),
-                 slots_.end());
+    // A slot that holds only journeys of the first answer stays (it says its time was asked) but is not refreshed
+    // (stale): the first answer is kept fresh elsewhere. Throwing it away would ask its time again and again.
 
     // What is there, and where it ends.
     std::vector<Journey> all = base;
@@ -168,20 +156,32 @@ class JourneyCache {
       }
       if (arrive_by && j.arrives() > arrive_by) late++;
     }
-    auto missing_after = [&](int want) -> bool {
-      if (arrive_by) return false;
-      return after < want && !known(Ask{Ask::LEAVE, last_dep + 60});
-    };
-    auto ask_after = [&]() { return Ask{Ask::LEAVE, last_dep + 60}; };
+    // The next time to ask from: a minute after the last journey; when that was asked already and brought nothing new
+    // (the planner gave a journey that was there), ten minutes after the latest time asked. Never more than three
+    // hours past the last journey (the planner has none there).
+    uint32_t latest_leave = 0, earliest_arrive = 0;
+    for (const Slot &s : slots_) {
+      if (s.ask.kind == Ask::LEAVE) latest_leave = std::max(latest_leave, s.ask.time);
+      else earliest_arrive = earliest_arrive ? std::min(earliest_arrive, s.ask.time) : s.ask.time;
+    }
+    Ask next_leave{Ask::LEAVE, last_dep + 60};
+    // Jump only past an answer that brought a journey there already; an empty one says there is nothing more.
+    if (const Slot *s = find(next_leave); s && !s->journeys.empty()) next_leave.time = latest_leave + 600;
+    const bool leave_open = next_leave.time <= last_dep + 3 * 3600 && !known(next_leave);
+    auto missing_after = [&](int want) -> bool { return !arrive_by && after < want && leave_open; };
+    auto ask_after = [&]() { return next_leave; };
 
     // Missing before: for a time to arrive, journeys before the first that still leave after now; Earlier the same.
     int before_base = 0;
     for (const Journey &j : all)
       if (j.departs() < base_dep) before_base++;
     const int want_before = arrive_by ? later + before : before;
-    const Ask earlier{Ask::ARRIVE, first_arr > 60 ? first_arr - 60 : 0};
+    Ask earlier{Ask::ARRIVE, first_arr > 60 ? first_arr - 60 : 0};
+    if (const Slot *s = find(earlier); s && !s->journeys.empty() && earliest_arrive > now + 600)
+      earlier.time = earliest_arrive - 600;
     // Before the earliest there is, while that one still leaves later than now (one before it could too).
-    const bool can_earlier = first_arr > 60 && !all.empty() && all.front().departs() > now && !known(earlier);
+    const bool can_earlier =
+        first_arr > 60 && !all.empty() && all.front().departs() > now && earlier.time > now && !known(earlier);
     auto missing_before = [&](int want) { return before_base < want && can_earlier; };
 
     // For a time to arrive: the first journey after the last one in time, asked until one arrives late.
@@ -196,7 +196,7 @@ class JourneyCache {
       return go(late_ask, now_ms, ask);
     }
     // 2. Journeys soon, whose answer is old.
-    if (Slot *s = stale(now, now_ms, 30 * 60)) return go(s->ask, now_ms, ask);
+    if (Slot *s = stale(now, now_ms, 30 * 60, base)) return go(s->ask, now_ms, ask);
     // 3. What the list wants.
     if (missing_after(later)) return go(ask_after(), now_ms, ask);
     if (arrive_by && in_time_dep && after_arrive > 0) {
@@ -208,7 +208,7 @@ class JourneyCache {
     }
     if (missing_before(want_before)) return go(earlier, now_ms, ask);
     // 4. Journeys within two hours, whose answer is old.
-    if (Slot *s = stale(now, now_ms, 2 * 3600)) return go(s->ask, now_ms, ask);
+    if (Slot *s = stale(now, now_ms, 2 * 3600, base)) return go(s->ask, now_ms, ask);
     return false;
   }
 
@@ -262,10 +262,18 @@ class JourneyCache {
   // Asked before: what is missing is never asked twice; only a refresh asks again.
   bool known(const Ask &a) { return find(a) != nullptr; }
   // The slot whose first journey leaves soonest within `within` seconds and whose answer is older than it may be.
-  Slot *stale(uint32_t now, uint32_t now_ms, uint32_t within) {
+  Slot *stale(uint32_t now, uint32_t now_ms, uint32_t within, const std::vector<Journey> &base) {
     Slot *best = nullptr;
     for (Slot &s : slots_) {
       if (s.journeys.empty()) continue;
+      bool all_base = true;  // the first answer's own journeys: refreshed with it
+      for (const Journey &j : s.journeys) {
+        bool in_base = false;
+        for (const Journey &b : base)
+          if (b.departs() == j.departs() && b.arrives() == j.arrives()) in_base = true;
+        if (!in_base) all_base = false;
+      }
+      if (all_base) continue;
       const uint32_t dep = s.journeys.front().departs();
       const uint32_t every = refresh_ms(dep, now);
       if (!every || dep > now + within || now_ms - s.fetched_ms < every) continue;

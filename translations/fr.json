@@ -70,7 +70,13 @@
     "ns_asking": "Train : prix demandé à NS…",
     "ns_failed": "Train : NS ne répond pas ({why})",
     "ns_no_station": "Train : NS ne connaît pas {name}",
-    "ns_no_price": "Train : NS ne donne pas de prix"
+    "ns_no_price": "Train : NS ne donne pas de prix",
+    "ns_no_key": "Prix NS : saisissez la clé API NS dans les options de la tuile",
+    "ns_checking": "Prix NS : vérification de la connexion…",
+    "ns_connected": "Prix NS : connecté",
+    "ns_status_failed": "Prix NS : pas de connexion ({why})",
+    "hide_keys": "Masquer",
+    "show_keys": "Clavier"
   },
   "app": {
     "name": "Planificateur de trajets",

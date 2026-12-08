@@ -16,6 +16,7 @@ namespace esphome::journey_planner {
 // A stop as the planner names it: its id (for the planner) and its name (for people).
 struct Stop {
   std::string id, name;
+  std::string kind;  // what the planner says the stop is (BUS, REGIONAL_RAIL, TRAM, ...); "" when it does not say
 };
 
 struct Route {
@@ -68,7 +69,9 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   static constexpr int PRICE_WAIT = -1, PRICE_NONE = -2;
   // A tile with Show NS prices on and its NS API key (the first such tile's key counts).
   void set_ns(bool on, const std::string &key) {
-    if (!on || key.empty()) return;
+    if (!on) return;
+    ns_wanted_ = true;
+    if (key.empty()) return;
     ns_on_ = true;
     if (ns_key_.empty()) ns_key_ = key;
   }
@@ -79,6 +82,9 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // Why a journey with a train has no price (for the steps): "" when it has one or has no train; else a line saying
   // NS is being asked, does not answer (and what the app said), or does not know a station or a price.
   std::string price_problem(const Journey &j);
+  // How the connection with NS is, for the route card: "" without the option; else "connected", "checking", no key,
+  // or not answering (and what the app said). The plugin checks the key with one ask (a station's code).
+  std::string ns_status();
 
   // A tile tells how many journeys it has rows for (after the first); the largest one counts.
   void want_tile(int later) { tile_wanted_ = std::max(tile_wanted_, later); }
@@ -204,7 +210,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // NS: station codes by name ("?" wanted, "~" being asked, "-" none) and prices by "code|code" (cents; PRICE_WAIT,
   // PRICE_NONE, or WANTED), one ask at a time, half a minute apart after one failed.
   static constexpr int WANTED = -3;
-  bool ns_on_ = false;
+  bool ns_on_ = false, ns_wanted_ = false;
   std::string ns_key_;
   std::map<std::string, std::string> ns_codes_;
   std::map<std::string, int> ns_prices_;

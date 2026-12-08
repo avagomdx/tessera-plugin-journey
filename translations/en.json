@@ -70,7 +70,13 @@
     "ns_asking": "Train: asking NS for the price…",
     "ns_failed": "Train: NS does not answer ({why})",
     "ns_no_station": "Train: NS does not know {name}",
-    "ns_no_price": "Train: NS gives no price"
+    "ns_no_price": "Train: NS gives no price",
+    "ns_no_key": "NS prices: fill in the NS API key in the tile's options",
+    "ns_checking": "NS prices: checking the connection…",
+    "ns_connected": "NS prices: connected",
+    "ns_status_failed": "NS prices: no connection ({why})",
+    "hide_keys": "Hide keys",
+    "show_keys": "Keyboard"
   },
   "app": {
     "name": "Journey planner",

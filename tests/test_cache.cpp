@@ -15,11 +15,15 @@ static std::string hm(uint32_t t) {
 }
 
 // The planner: journeys at 6:21, 6:51, ... 22:51, each 61 minutes.
+// A planner's quirk: asked from a time, it may give the journey that leaves up to two minutes before it (its walk
+// starts earlier), the one the screens have already. A cache that throws such an answer away asks again and again.
+static bool quirk = false;
+
 static std::vector<Leg> plan(Ask a) {
   std::vector<Leg> out;
   uint32_t best = 0;
   for (uint32_t d = at(6, 21); d <= at(22, 51); d += 1800) {
-    if (a.kind == Ask::LEAVE && d >= a.time) { best = d; break; }
+    if (a.kind == Ask::LEAVE && d + (quirk ? 120 : 0) >= a.time) { best = d; break; }
     if (a.kind == Ask::ARRIVE && d + 3660 <= a.time) best = d;
   }
   if (best) {
@@ -99,6 +103,19 @@ int main() {
   r.first = plan({Ask::LEAVE, r.now});
   r.run(60);
   r.show("back, a minute on");
+
+  printf("\n== The planner's quirk: an answer that is the first journey again\n");
+  quirk = true;
+  Run q;
+  q.now = at(7, 49);
+  q.c.hold("q|q|0|d");
+  q.first = plan({Ask::LEAVE, q.now});
+  q.run(60);
+  q.show("tile, a minute");
+  q.c.later = 5;
+  q.run(60);
+  q.show("list, a minute");
+  quirk = false;
 
   printf("\n== Arrive by 9:00, at 7:00\n");
   Run a;

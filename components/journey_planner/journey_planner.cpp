@@ -279,8 +279,11 @@ void JourneyPlanner::load() {
       }
     }
     parts.push_back(part);
-    for (size_t i = 0; i + 1 < parts.size() && recent_stops_.size() < RECENT; i += 2)
-      if (!parts[i].empty()) recent_stops_.push_back({parts[i], parts[i + 1]});
+    // "2|id|name|kind|...": with each stop's kind; the older "id|name|..." without.
+    const bool kinds = !parts.empty() && parts[0] == "2";
+    const size_t step = kinds ? 3 : 2;
+    for (size_t i = kinds ? 1 : 0; i + step - 1 < parts.size() && recent_stops_.size() < RECENT; i += step)
+      if (!parts[i].empty()) recent_stops_.push_back({parts[i], parts[i + 1], kinds ? parts[i + 2] : ""});
   }
   if (!route_) return;
   std::vector<std::string> parts;
@@ -324,11 +327,11 @@ void JourneyPlanner::remember_stop(const Stop &stop) {
     std::replace(text.begin(), text.end(), '|', '/');
     return text.substr(0, most);
   };
-  std::string value;
+  std::string value = "2";
   for (const Stop &s : recent_stops_) {
-    const std::string part = clean(s.id, 60) + "|" + clean(s.name, 40);
+    const std::string part = clean(s.id, 50) + "|" + clean(s.name, 36) + "|" + clean(s.kind, 16);
     if (value.size() + part.size() + 1 > 255) break;
-    value += (value.empty() ? "" : "|") + part;
+    value += "|" + part;
   }
   recent_->make_call().set_value(value).perform();
 }
@@ -519,6 +522,20 @@ std::string JourneyPlanner::price_problem(const Journey &j) {
   return word("ns_no_price");
 }
 
+// The station whose code checks the key.
+static const char *const NS_CHECK = "Utrecht Centraal";
+
+std::string JourneyPlanner::ns_status() {
+  if (!ns_wanted_) return "";
+  if (!ns_on_) return word("ns_no_key");
+  if (!ns_error_.empty()) return tessera::fill(word("ns_status_failed"), "why", ns_error_.substr(0, 40));
+  auto it = ns_codes_.find(NS_CHECK);
+  if (it == ns_codes_.end()) it = ns_codes_.emplace(NS_CHECK, "?").first;
+  if (it->second == "?" || it->second == "~") return word("ns_checking");
+  if (it->second == "-") return tessera::fill(word("ns_status_failed"), "why", "no station");
+  return word("ns_connected");
+}
+
 // A text as the app takes it in an ask: letters, digits, the space and _ . : + - only, at most 64 ("'s-Hertogenbosch" is
 // asked as "s-Hertogenbosch"); anything else (an accent, a comma) becomes a space.
 static std::string askable(const std::string &text) {
@@ -535,6 +552,7 @@ static std::string askable(const std::string &text) {
 // One NS ask at a time: a station's code first, then a price whose two codes are known.
 void JourneyPlanner::pump_ns(uint32_t now_ms) {
   if (!ns_on_) return;
+  if (!ns_codes_.count(NS_CHECK)) ns_codes_.emplace(NS_CHECK, "?");  // check the key at once
   if (ns_ask_ && now_ms - ns_sent_ms_ < 20000) return;
   if (ns_ask_) {  // no answer in 20 seconds: ask it again later
     if (ns_asked_station_) ns_codes_[ns_asked_] = "?";
@@ -637,7 +655,7 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     found_.clear();
     if (ok) {
       for (JsonObjectConst item : m["result"]["items"].as<JsonArrayConst>()) {
-        Stop stop{item["id"] | "", item["name"] | ""};
+        Stop stop{item["id"] | "", item["name"] | "", item["kind"] | ""};
         if (!stop.id.empty()) found_.push_back(stop);
       }
       search_wait_ = "";
@@ -1723,6 +1741,7 @@ class RouteCard : public tessera::Card, public Lit {
   }
 
   void on_tick(uint32_t) override {
+    plugin_->seen();  // someone looks: the journeys (and the NS check) may be asked
     // A second after the last key, with two letters or more: ask the planner for the stops.
     if (view_ == View::SEARCH && typed_ != asked_ && typed_.size() >= 2 && millis() - typed_ms_ >= 900) {
       asked_ = typed_;
@@ -1739,7 +1758,7 @@ class RouteCard : public tessera::Card, public Lit {
 
  private:
   enum class View : uint8_t { ROUTE, SEARCH, PICK };
-  static constexpr int MAX_RESULTS = 5;
+  static constexpr int MAX_RESULTS = 12;
   struct Key {
     int x = 0, y = 0, w = 0, h = 0;
     char ch = 0;
@@ -1850,6 +1869,9 @@ class RouteCard : public tessera::Card, public Lit {
     reset_ = make_key(overview_, 0, reset_y_, w_, key_h_, T(plugin_, "default_route"), theme::TRACK, theme::INK,
                       &reset_label_);
     note_ = text_at(overview_, Font::BODY, theme::MUTED, 0, reset_y_ + key_h_ + ui::px(8), w_, LV_TEXT_ALIGN_CENTER);
+    // How the connection with NS is (only with the tile's option Show NS prices).
+    ns_note_ = text_at(overview_, Font::BODY, theme::MUTED, 0,
+                       reset_y_ + key_h_ + ui::px(14) + ui::line_height(Font::BODY), w_, LV_TEXT_ALIGN_CENTER);
   }
 
   void tap_route(int x, int y) {
@@ -1876,16 +1898,43 @@ class RouteCard : public tessera::Card, public Lit {
 
   int kh_small() const { return std::max(ui::mm(7), ui::line_height(Font::BODY_LARGE) + ui::px(8)); }
 
+  // The search: what is typed at the top, with a key at the right to hide the keyboard (more results) or show it again;
+  // under it the stops found, each with the icon of what it is (as in the steps), a page up and down at the right
+  // when there are more than fit; the keyboard at the foot.
   void make_search(lv_obj_t *parent) {
     search_ = group(parent, w_, h_);
-    typed_label_ = text_at(search_, Font::BODY_LARGE, theme::INK, 0, 0, w_);
-    const int rh = ui::line_height(Font::BODY_LARGE) + ui::px(6);
-    const int kbh = 4 * kh_small() + 3 * ui::px(4);
-    results_y_ = ui::line_height(Font::BODY_LARGE) + ui::px(6);
-    rows_ = std::max(1, std::min(MAX_RESULTS, (h_ - kbh - results_y_ - ui::px(6)) / rh));
-    result_h_ = rh;
-    for (int i = 0; i < rows_; i++) results_[i] = text_at(search_, Font::BODY_LARGE, theme::INK, 0, results_y_ + i * rh, w_);
-    make_keyboard(h_ - kbh);
+    const int th = ui::line_height(Font::BODY_LARGE) + ui::px(12);
+    const std::string hide = T(plugin_, "hide_keys"), show_k = T(plugin_, "show_keys");
+    kb_key_w_ = std::max(ui::text_width(hide, Font::BODY), ui::text_width(show_k, Font::BODY)) + ui::px(24);
+    kb_key_ = panel(search_, w_ - kb_key_w_, 0, kb_key_w_, th, theme::ACCENT_TINT, th / 2);
+    kb_label_ = text_at(search_, Font::BODY, theme::ACCENT, w_ - kb_key_w_, (th - ui::line_height(Font::BODY)) / 2,
+                        kb_key_w_, LV_TEXT_ALIGN_CENTER);
+    typed_label_ = text_at(search_, Font::BODY_LARGE, theme::INK, 0, (th - ui::line_height(Font::BODY_LARGE)) / 2,
+                           w_ - kb_key_w_ - ui::px(8));
+    result_h_ = std::max(ui::line_height(Font::BODY_LARGE), ui::line_height(Font::ICON_SMALL)) + ui::px(10);
+    results_y_ = th + ui::px(6);
+    kbh_ = 4 * kh_small() + 3 * ui::px(4);
+    rows_kb_ = std::max(1, (h_ - kbh_ - results_y_ - ui::px(6)) / result_h_);
+    rows_full_ = std::max(1, std::min(MAX_RESULTS, (h_ - results_y_) / result_h_));
+    page_key_ = std::max(ui::mm(8), result_h_);
+    const int ih = ui::line_height(Font::ICON_SMALL);
+    for (int i = 0; i < rows_full_; i++) {
+      const int y = results_y_ + i * result_h_;
+      res_icons_[i] = text_at(search_, Font::ICON_SMALL, theme::MUTED, 0, y + (result_h_ - ih) / 2, ih + ui::px(4));
+      lv_label_set_long_mode(res_icons_[i], LV_LABEL_LONG_MODE_CLIP);
+      res_signs_[i].create(search_);
+      results_[i] = text_at(search_, Font::BODY_LARGE, theme::INK, ih + ui::px(12),
+                            y + (result_h_ - ui::line_height(Font::BODY_LARGE)) / 2, w_ - ih - ui::px(12));
+    }
+    res_up_ = panel(search_, w_ - page_key_, results_y_, page_key_, page_key_, theme::RAISED, ui::px(12));
+    res_down_ = panel(search_, w_ - page_key_, results_y_, page_key_, page_key_, theme::RAISED, ui::px(12));
+    const bool arrows = ui::covers("▲▼", Font::TITLE);
+    res_up_label_ = text_at(search_, Font::TITLE, theme::INK, w_ - page_key_, 0, page_key_, LV_TEXT_ALIGN_CENTER);
+    res_down_label_ = text_at(search_, Font::TITLE, theme::INK, w_ - page_key_, 0, page_key_, LV_TEXT_ALIGN_CENTER);
+    ui::set_text(res_up_label_, arrows ? "▲" : "^");
+    ui::set_text(res_down_label_, arrows ? "▼" : "v");
+    keyboard_ = group(search_, w_, h_);
+    make_keyboard(h_ - kbh_);
   }
 
   // Three rows of letters (the last with a key to take one back) and a space bar.
@@ -1901,14 +1950,14 @@ class RouteCard : public tessera::Card, public Lit {
         Key k{left + i * (kw + g), top + r * (kh + g), kw, kh, ROWS[r][i]};
         std::string face = k.ch == '<' ? T(plugin_, "key_back") : std::string(1, k.ch);
         if (k.ch == '<' && !ui::covers(face, Font::BODY_LARGE)) face = "<";  // a font without the sign
-        k.block = make_key(search_, k.x, k.y, k.w, k.h, face, theme::RAISED, theme::INK, &label);
+        k.block = make_key(keyboard_, k.x, k.y, k.w, k.h, face, theme::RAISED, theme::INK, &label);
         keys_.push_back(k);
       }
     }
     const int sw = 6 * kw + 5 * g;
     Key space{(w_ - sw) / 2, top + 3 * (kh + g), sw, kh, ' '};
     space.block =
-        make_key(search_, space.x, space.y, space.w, space.h, T(plugin_, "space"), theme::RAISED, theme::INK, &label);
+        make_key(keyboard_, space.x, space.y, space.w, space.h, T(plugin_, "space"), theme::RAISED, theme::INK, &label);
     keys_.push_back(space);
   }
 
@@ -1916,6 +1965,8 @@ class RouteCard : public tessera::Card, public Lit {
     editing_from_ = from;
     typed_.clear();
     asked_.clear();
+    keys_shown_ = true;
+    result_page_ = 0;
     show(View::SEARCH);
   }
 
@@ -1927,10 +1978,38 @@ class RouteCard : public tessera::Card, public Lit {
     return plugin_->found();
   }
 
+  // How many results fit now (fewer with the keyboard), and how many pages they take.
+  int result_rows() const { return keys_shown_ ? rows_kb_ : rows_full_; }
+  int result_pages() const {
+    const int n = static_cast<int>(offer().size());
+    return std::max(1, (n + result_rows() - 1) / result_rows());
+  }
+
   void tap_search(int x, int y) {
+    const int th = results_y_ - ui::px(6);
+    // The key that hides or shows the keyboard.
+    if (y < th && x >= w_ - kb_key_w_) {
+      light(kb_key_, theme::ACCENT_TINT);
+      keys_shown_ = !keys_shown_;
+      result_page_ = 0;
+      return;
+    }
+    const int rows = result_rows();
+    const bool paged = result_pages() > 1;
+    // A page up or down.
+    if (paged && x >= w_ - page_key_ && y >= results_y_ && y < results_y_ + rows * result_h_) {
+      if (y < results_y_ + page_key_ && result_page_ > 0) {
+        light(res_up_, theme::RAISED);
+        result_page_--;
+      } else if (y >= results_y_ + rows * result_h_ - page_key_ && result_page_ + 1 < result_pages()) {
+        light(res_down_, theme::RAISED);
+        result_page_++;
+      }
+      return;
+    }
     // A stop found: take it.
-    if (y >= results_y_ && y < results_y_ + rows_ * result_h_) {
-      const size_t i = static_cast<size_t>((y - results_y_) / result_h_);
+    if (y >= results_y_ && y < results_y_ + rows * result_h_) {
+      const size_t i = static_cast<size_t>(result_page_ * rows + (y - results_y_) / result_h_);
       const std::vector<Stop> &offered = offer();
       if (i < offered.size()) {
         plugin_->remember_stop(offered[i]);
@@ -1940,6 +2019,7 @@ class RouteCard : public tessera::Card, public Lit {
       }
       return;
     }
+    if (!keys_shown_) return;
     for (const Key &k : keys_) {
       if (x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h) {
         light(k.block, k.fill);
@@ -1949,6 +2029,7 @@ class RouteCard : public tessera::Card, public Lit {
           typed_ += k.ch;
         }
         typed_ms_ = millis();
+        result_page_ = 0;
         return;
       }
     }
@@ -2205,6 +2286,9 @@ class RouteCard : public tessera::Card, public Lit {
       shown(reset_, plugin_->changed());
       shown(reset_label_, plugin_->changed());
       ui::set_text(note_, T(plugin_, plugin_->changed() ? "screen_route" : "editor_route"));
+      const std::string ns = plugin_->ns_status();
+      ui::set_text(ns_note_, ns);
+      ui::set_color(ns_note_, ns == T(plugin_, "ns_connected") ? theme::ACCENT : theme::MUTED);
       for (lv_obj_t *l : {from_name_, to_name_, when_value_, reset_label_}) ui::set_color(l, theme::INK);
       for (lv_obj_t *l : {from_word_, to_word_, when_word_, note_, from_icon_, when_next_}) ui::set_color(l, theme::MUTED);
       for (lv_obj_t *l : {to_icon_, when_icon_, swap_icon_}) ui::set_color(l, theme::ACCENT);
@@ -2239,33 +2323,64 @@ class RouteCard : public tessera::Card, public Lit {
     }
     ui::set_text(typed_label_, std::string(T(plugin_, editing_from_ ? "from_word" : "to_word")) + ": " + typed_ + "_");
     ui::set_color(typed_label_, theme::INK);
-    const auto &found = plugin_->found();
+    shown(keyboard_, keys_shown_);
+    ui::set_text(kb_label_, T(plugin_, keys_shown_ ? "hide_keys" : "show_keys"));
+    ui::set_color(kb_label_, theme::ACCENT);
+    // A word while there is nothing to choose; else the stops, a page at a time, each with its icon.
     const std::string &wait = plugin_->search_wait();
-    for (int i = 0; i < rows_; i++) {
-      std::string text;
-      bool quiet = false;
-      if (typed_.empty() && !plugin_->recent_stops().empty()) {
-        // Nothing typed yet: the stops chosen last, under a quiet word.
-        const auto &recent = plugin_->recent_stops();
-        if (static_cast<size_t>(i) < recent.size()) text = recent[i].name;
-      } else if (typed_.size() < 2) {
-        if (i == 0) text = T(plugin_, "type_more");
-        quiet = true;
-      } else if (typed_ != asked_ || wait == "waiting") {
-        if (i == 0) text = T(plugin_, "searching");
-        quiet = true;
-      } else if (wait == "failed") {
-        if (i == 0) text = T(plugin_, "search_failed");
-        quiet = true;
-      } else if (found.empty()) {
-        if (i == 0) text = T(plugin_, "none_found");
-        quiet = true;
-      } else if (static_cast<size_t>(i) < found.size()) {
-        text = found[i].name;
+    std::string message;
+    if (typed_.empty() && plugin_->recent_stops().empty()) message = T(plugin_, "type_more");
+    else if (!typed_.empty() && typed_.size() < 2) message = T(plugin_, "type_more");
+    else if (!typed_.empty() && (typed_ != asked_ || wait == "waiting")) message = T(plugin_, "searching");
+    else if (!typed_.empty() && wait == "failed") message = T(plugin_, "search_failed");
+    else if (!typed_.empty() && plugin_->found().empty()) message = T(plugin_, "none_found");
+    const std::vector<Stop> &offered = message.empty() ? offer() : std::vector<Stop>();
+    const int rows = result_rows();
+    result_page_ = std::min(result_page_, result_pages() - 1);
+    const bool paged = message.empty() && result_pages() > 1;
+    const int text_w = w_ - ui::line_height(Font::ICON_SMALL) - ui::px(12) - (paged ? page_key_ + ui::px(8) : 0);
+    for (int i = 0; i < rows_full_; i++) {
+      const size_t n = static_cast<size_t>(result_page_ * rows + i);
+      const bool row = i < rows;
+      std::string text, icon, letter;
+      theme::Role colour = theme::MUTED;
+      if (row && !message.empty() && i == 0) {
+        text = message;
+      } else if (row && n < offered.size()) {
+        text = offered[n].name;
+        const std::string &kind = offered[n].kind;
+        if (kind.empty()) {
+          icon = ui::icon(ICON_STOP);
+        } else {
+          const Vehicle v = vehicle_of(kind);
+          icon = glyph_of(v);
+          if (icon.empty()) letter = letter_of(plugin_, v);
+          colour = mark_of(v);
+        }
       }
       ui::set_text(results_[i], text);
-      ui::set_color(results_[i], quiet ? theme::MUTED : theme::ACCENT);
+      ui::set_color(results_[i], message.empty() ? theme::INK : theme::MUTED);
+      lv_obj_set_width(results_[i], std::max(1, text_w));
+      ui::set_text(res_icons_[i], icons_ ? icon : "");
+      ui::set_color(res_icons_[i], colour);
+      if (icons_ && !letter.empty())
+        res_signs_[i].show(letter, colour, 0, results_y_ + i * result_h_, result_h_);
+      else
+        res_signs_[i].hide();
     }
+    // The page keys, at the top and the foot of the results.
+    const bool up = paged && result_page_ > 0, down = paged && result_page_ + 1 < result_pages();
+    const int top = results_y_, foot = results_y_ + rows * result_h_ - page_key_;
+    lv_obj_set_y(res_up_, top);
+    lv_obj_set_y(res_down_, foot);
+    lv_obj_set_y(res_up_label_, top + (page_key_ - ui::line_height(Font::TITLE)) / 2);
+    lv_obj_set_y(res_down_label_, foot + (page_key_ - ui::line_height(Font::TITLE)) / 2);
+    shown(res_up_, up);
+    shown(res_up_label_, up);
+    shown(res_down_, down);
+    shown(res_down_label_, down);
+    ui::set_color(res_up_label_, theme::INK);
+    ui::set_color(res_down_label_, theme::INK);
   }
 
   JourneyPlanner *plugin_;
@@ -2287,11 +2402,15 @@ class RouteCard : public tessera::Card, public Lit {
   lv_obj_t *boxes_[4] = {}, *digits_[4] = {}, *colon_{};
   lv_obj_t *overview_{}, *search_{}, *picker_{}, *from_icon_{}, *to_icon_{}, *from_word_{}, *to_word_{}, *from_name_{},
       *to_name_{}, *swap_icon_{}, *when_icon_{}, *when_word_{}, *when_value_{}, *when_next_{}, *reset_{},
-      *reset_label_{}, *note_{}, *typed_label_{}, *day_back_{}, *day_on_{}, *day_label_{},
+      *reset_label_{}, *note_{}, *ns_note_{}, *typed_label_{}, *day_back_{}, *day_on_{}, *day_label_{},
       *now_label_{}, *done_label_{}, *seg_fill_{}, *depart_label_{}, *arrive_label_{};
   lv_obj_t *swap_block_{}, *lit_block_{};
   theme::Role lit_fill_ = theme::RAISED;
-  lv_obj_t *results_[MAX_RESULTS] = {};
+  lv_obj_t *results_[MAX_RESULTS] = {}, *res_icons_[MAX_RESULTS] = {};
+  Sign res_signs_[MAX_RESULTS];
+  lv_obj_t *keyboard_{}, *kb_key_{}, *kb_label_{}, *res_up_{}, *res_down_{}, *res_up_label_{}, *res_down_label_{};
+  bool keys_shown_ = true;
+  int kb_key_w_ = 0, kbh_ = 0, rows_kb_ = 1, rows_full_ = 1, page_key_ = 1, result_page_ = 0;
 };
 
 void JourneyPlanner::setup() {

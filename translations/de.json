@@ -70,7 +70,13 @@
     "ns_asking": "Zug: Preis wird bei NS abgefragt…",
     "ns_failed": "Zug: NS antwortet nicht ({why})",
     "ns_no_station": "Zug: NS kennt {name} nicht",
-    "ns_no_price": "Zug: NS gibt keinen Preis"
+    "ns_no_price": "Zug: NS gibt keinen Preis",
+    "ns_no_key": "NS-Preise: NS-API-Schlüssel in den Kacheloptionen eintragen",
+    "ns_checking": "NS-Preise: Verbindung wird geprüft…",
+    "ns_connected": "NS-Preise: verbunden",
+    "ns_status_failed": "NS-Preise: keine Verbindung ({why})",
+    "hide_keys": "Ausblenden",
+    "show_keys": "Tastatur"
   },
   "app": {
     "name": "Reiseplaner",
