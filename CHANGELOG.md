@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0 - 2026-12-10
+- One queue for everything the plugin asks (`outbox.h`): the journeys, more journeys per route, a search and NS. It
+  alone sends, urgent first and within the app's 20 asks a minute, and gives every answer back with the ask it
+  answers; timeouts and failures in one place. A search typed on, or a route changed again, takes the place of the
+  ask that still waits. Fixed size, no memory taken while it runs. Tested in `tests/test_outbox.cpp`.
+- The journeys are made once per change and shared by the tile, the list and the steps instead of a copy each; the
+  list points into them. Working out the next ask no longer copies every journey with its steps several times a
+  second (that scattered the memory); the first answer's journeys are made once per answer.
 ## 0.16.2 - 2026-12-10
 - Fixed: the screen could restart ("Abort") after swapping the route or paging down. The journeys, their steps and
   the stops found now live in the PSRAM beside the chip (megabytes) instead of the chip's own small memory, which

@@ -9,6 +9,7 @@
 #include <vector>
 #include "steps.h"
 #include "cache.h"
+#include "outbox.h"
 #include "words.h"
 
 namespace esphome::journey_planner {
@@ -102,7 +103,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // Made anew only when something they come from changed (an answer, the first journey, the minute), and kept: the
   // screens ask every second, and copying every journey each time scatters the chip's small memory. `stamp` (if
   // given) changes with them, so a screen copies them only then.
-  const Journeys &journeys(const Legs &first, const Route &route, bool every = false,
+  Snapshot journeys(const Legs &first, const Route &route, bool every = false,
                                        uint64_t *stamp = nullptr);
   // The list opened the steps of a journey: Back from them goes to the list again.
   bool from_list() const { return from_list_; }
@@ -196,24 +197,26 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   Legs legs_;
   std::string wait_ = "waiting";
   bool stale_ = false, loaded_ = false;
-  uint32_t version_ = 0, seen_ms_ = 0, asked_ms_ = 0, trips_ask_ = 0, search_ask_ = 0;
-  // Tessera's app answers at most 20 asks of a plugin a minute on a screen (FETCH_ASKS_PER_MINUTE) and refuses the
-  // rest, so the plugin keeps under that itself: the journeys of the screen's route first (urgent), the others as the
-  // minute leaves room.
-  bool spend(bool urgent, bool look = false);
+  uint32_t version_ = 0, seen_ms_ = 0, asked_ms_ = 0;
+  // Everything asked of the app goes through this one queue (outbox.h): the journeys of the screen's route first
+  // (urgent), the others as the minute leaves room; the answers come back with what they answer.
+  Outbox out_;
+  uint32_t trips_gen_ = 0, search_gen_ = 0, held_ids_ = 0;
   void pump();
-  std::vector<uint32_t> asks_ms_;
+  void flush();
+  void lost(const Out &o, bool sent);
   bool trips_due_ = false;
   int before_wanted_ = 0;
   // The journeys kept per route and time (at most three routes: tiles of other routes on the same page), with the
   // first answer the screens gave last, and when they last looked.
   struct Held {
+    uint32_t id = 0;  // the owner of its asks in the queue
     std::string key;
     Route route;
     Legs first;
     JourneyCache cache;
     uint32_t used_ms = 0;
-    Journeys made[2];  // as the tile shows them, and every one (the list, the steps)
+    Snapshot made[2];  // as the tile shows them, and every one (the list, the steps)
     uint64_t made_stamp[2] = {~0ull, ~0ull};
   };
   BigVec<Held> held_;
@@ -224,13 +227,10 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::string ns_key_;
   std::map<std::string, std::string> ns_codes_;
   std::map<std::string, int> ns_prices_;
-  uint32_t ns_ask_ = 0, ns_sent_ms_ = 0, ns_failed_ms_ = 0;
-  std::string ns_asked_;  // the name or the pair of the ask on its way
+  uint32_t ns_failed_ms_ = 0;
   std::string ns_error_;  // what the app said when the last NS ask failed; "" after one that worked
-  bool ns_asked_station_ = false;
   void pump_ns(uint32_t now_ms);
   BigVec<Stop> found_, found_all_, found_rail_;
-  uint32_t rail_ask_ = 0;
   void merge_found();
   std::string search_wait_;
 };

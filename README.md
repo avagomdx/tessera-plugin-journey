@@ -55,6 +55,21 @@ Journeys tile on that screen shows it.
   between.
 - When Transitous does not answer, the tile keeps the last journeys it had and says they may be old.
 
+## Inside (for those who build on it)
+
+The component keeps three parts apart, each a header without LVGL that `tests/` runs on a computer:
+
+- `outbox.h`: **one queue** for everything asked of the app (the journeys, more journeys per route, a search, NS
+  stations and prices). Only it sends: urgent asks first, as the minute leaves room (the app answers 20 a minute),
+  with one place for timeouts and answers. Twelve asks fit in one fixed block; a full queue refuses instead of growing.
+- `cache.h`: which journeys there are per route and time, and which time to ask next.
+- `steps.h`: the steps of one journey as the steps card lists them.
+
+Memory: journeys, their steps and the stops found live in the PSRAM beside the chip, not in the chip's few hundred
+kilobytes that Wi-Fi needs. A set of journeys is made once and **shared** read-only by the tile and its cards (no copy
+per card); at most two routes are kept, 15 journeys in the list and 96 steps an answer. When memory runs short the
+plugin keeps nothing new instead of the screen stopping.
+
 ## Any size
 
 The tile takes any size from 1x1 to the whole page and lays itself out for it: the times as large as three journeys

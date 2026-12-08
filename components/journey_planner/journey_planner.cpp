@@ -373,19 +373,6 @@ void JourneyPlanner::save() {
 
 static std::string iso_time(uint32_t epoch);
 
-// The asks of the last minute; an urgent one may take the whole of ASK_LIMIT, the others leave room for it.
-static constexpr size_t ASK_LIMIT = 16, ASK_LIMIT_LATER = 12;
-
-// Whether one more ask fits this minute, and with `look` false it counts it.
-bool JourneyPlanner::spend(bool urgent, bool look) {
-  const uint32_t now_ms = millis();
-  asks_ms_.erase(std::remove_if(asks_ms_.begin(), asks_ms_.end(), [&](uint32_t at) { return now_ms - at >= 60000; }),
-                 asks_ms_.end());
-  if (asks_ms_.size() >= (urgent ? ASK_LIMIT : ASK_LIMIT_LATER)) return false;
-  if (!look) asks_ms_.push_back(now_ms);
-  return true;
-}
-
 void JourneyPlanner::ask_trips() {
   trips_due_ = true;
   asked_ms_ = millis();
@@ -397,18 +384,20 @@ void JourneyPlanner::pump() {
   if (trips_due_ && !screen_.valid()) trips_due_ = false;
   // Not before the screen knows the time: "now" would be 1970, which the planner refuses.
   const bool clock_set = when_ || tessera::epoch();
-  if (trips_due_ && clock_set && spend(true)) {
+  if (trips_due_ && clock_set) {
     trips_due_ = false;
-    JsonDocument request;
-    // A time chosen: the journeys from then on ("trips_later" takes a time); else from now.
     // From the time chosen, or from now ("trips_later" with the time now: one fetch for both, Tessera takes eight).
-    request["ask"] = arrive_ ? "fetch:trips_by" : "fetch:trips_later";
-    request["data"]["from"] = screen_.from.id;
-    request["data"]["to"] = screen_.to.id;
-    request["data"]["time"] = iso_time(when_ ? when_ : tessera::epoch());
-    trips_ask_ = tessera::send(this, request.as<JsonObjectConst>());
+    // A newer ask of the route takes the place of one that still waits; the answer of an older one is not used.
+    Out o;
+    o.job = JOB_TRIPS;
+    o.urgent = true;
+    o.owner = ++trips_gen_;
+    o.set_ask(arrive_ ? "fetch:trips_by" : "fetch:trips_later");
+    o.set("from", screen_.from.id);
+    o.set("to", screen_.to.id);
+    o.set("time", iso_time(when_ ? when_ : tessera::epoch()));
+    if (!out_.put(o, true)) lost(o, false);
     asked_ms_ = now_ms;
-    if (!trips_ask_) wait_ = "failed";
   }
   // The journeys after and before the first, for the routes someone looked at in the last five seconds; one ask at a
   // time per route, and only as the minute leaves room.
@@ -416,7 +405,9 @@ void JourneyPlanner::pump() {
   for (Held &h : held_) {
     // Someone looks (a tile or a card of the plugin in the last five seconds) at this route (asked for in the last two
     // minutes: a card asks for its journeys only when they change).
-    if (now_ms - seen_ms_ > 5000 || now_ms - h.used_ms > 120000 || h.cache.flying() || !spend(false, true)) continue;
+    if (now_ms - seen_ms_ > 5000 || now_ms - h.used_ms > 120000 || h.cache.flying() || out_.has(JOB_MORE, h.id) ||
+        !out_.room(false, now_ms))
+      continue;
     Ask ask;
     if (!h.cache.next(h.first, now, now_ms, &ask)) continue;
     // A time the planner would refuse (more than a day before now, or a year after): no ask, as if it failed.
@@ -424,14 +415,71 @@ void JourneyPlanner::pump() {
       h.cache.sent(0, now_ms);
       continue;
     }
-    spend(false);
-    JsonDocument request;
-    request["ask"] = ask.kind == Ask::ARRIVE ? "fetch:trips_by" : "fetch:trips_later";
-    request["data"]["from"] = h.route.from.id;
-    request["data"]["to"] = h.route.to.id;
-    request["data"]["time"] = iso_time(ask.time);
-    h.cache.sent(tessera::send(this, request.as<JsonObjectConst>()), now_ms);
+    Out o;
+    o.job = JOB_MORE;
+    o.owner = h.id;
+    o.set_ask(ask.kind == Ask::ARRIVE ? "fetch:trips_by" : "fetch:trips_later");
+    o.set("from", h.route.from.id);
+    o.set("to", h.route.to.id);
+    o.set("time", iso_time(ask.time));
+    if (!out_.put(o)) h.cache.sent(0, now_ms);
   }
+  flush();
+}
+
+// Sends what the queue has and the minute leaves room for.
+void JourneyPlanner::flush() {
+  // Asks of a route no longer held are not sent.
+  out_.drop_waiting([&](const Out &o) {
+    return o.job == JOB_MORE && std::none_of(held_.begin(), held_.end(), [&](const Held &h) { return h.id == o.owner; });
+  });
+  out_.flush(
+      millis(),
+      [&](const Out &o) -> uint32_t {
+        JsonDocument request;
+        request["ask"] = o.ask;
+        for (uint8_t i = 0; i < o.fields; i++) request["data"][o.key[i]] = o.value[i];
+        const uint32_t re = tessera::send(this, request.as<JsonObjectConst>());
+        if (re && o.job == JOB_MORE)
+          for (Held &h : held_)
+            if (h.id == o.owner) h.cache.sent(re, millis());
+        return re;
+      },
+      [&](const Out &o, bool sent) { lost(o, sent); });
+}
+
+// An ask that could not be sent (sent false: the app took no more, or the queue was full), or that got no answer in
+// time (sent true).
+void JourneyPlanner::lost(const Out &o, bool sent) {
+  const uint32_t now_ms = millis();
+  switch (o.job) {
+    case JOB_TRIPS:
+      if (o.owner != trips_gen_) return;
+      if (legs_.empty()) wait_ = "failed";
+      else stale_ = true;  // keep the journeys we had, and say they may be old
+      break;
+    case JOB_MORE:
+      // Not sent: the route waits a while before it asks again. No answer: the cache gives it up itself.
+      if (!sent)
+        for (Held &h : held_)
+          if (h.id == o.owner) h.cache.sent(0, now_ms);
+      return;
+    case JOB_SEARCH:
+      if (o.owner != search_gen_) return;
+      search_wait_ = "failed";
+      break;
+    case JOB_SEARCH_RAIL:
+      return;
+    case JOB_NS_STATION:
+    case JOB_NS_PRICE:
+      // Asked again later; one that could not be sent after ten minutes.
+      if (o.job == JOB_NS_STATION) ns_codes_[o.note] = "?";
+      else ns_prices_[o.note] = WANTED;
+      if (!sent) ns_failed_ms_ = now_ms;
+      return;
+  }
+  version_++;
+  tessera::refresh();
 }
 
 void JourneyPlanner::on_interval(uint32_t now_ms) {
@@ -469,7 +517,7 @@ void JourneyPlanner::on_interval(uint32_t now_ms) {
 
 // "2026-12-07T18:20:00Z": a moment as the planner takes it.
 // Forward: used by the tile and the card, defined after the plugin's methods.
-static const Journeys &journeys_with_later(const Legs &first, JourneyPlanner *plugin,
+static Snapshot journeys_with_later(const Legs &first, JourneyPlanner *plugin,
                                                        const Route &route, bool every = false,
                                                        uint64_t *stamp = nullptr);
 
@@ -568,58 +616,60 @@ static std::string askable(const std::string &text) {
 void JourneyPlanner::pump_ns(uint32_t now_ms) {
   if (!ns_on_) return;
   if (!ns_codes_.count(NS_CHECK)) ns_codes_.emplace(NS_CHECK, "?");  // check the key at once
-  if (ns_ask_ && now_ms - ns_sent_ms_ < 20000) return;
-  if (ns_ask_) {  // no answer in 20 seconds: ask it again later
-    if (ns_asked_station_) ns_codes_[ns_asked_] = "?";
-    else ns_prices_[ns_asked_] = WANTED;
-    ns_ask_ = 0;
-  }
+  if (out_.has_job(JOB_NS_STATION) || out_.has_job(JOB_NS_PRICE)) return;  // one at a time
   if (ns_failed_ms_ && now_ms - ns_failed_ms_ < 10 * 60 * 1000) return;  // after a failure: ten minutes
-  if (!spend(false, true)) return;
-  JsonDocument request;
+  if (!out_.room(false, now_ms)) return;
+  Out o;
+  bool any = false;
   for (auto &it : ns_codes_) {
     if (it.second != "?") continue;
-    request["ask"] = "fetch:ns_station";
-    request["data"]["q"] = askable(it.first);
+    o.job = JOB_NS_STATION;
+    o.set_ask("fetch:ns_station");
+    o.set("q", askable(it.first));
+    o.set_note(it.first);
     it.second = "~";
-    ns_asked_ = it.first;
-    ns_asked_station_ = true;
+    any = true;
     break;
   }
-  if (request["ask"].isNull()) {
+  if (!any) {
     for (auto &it : ns_prices_) {
       if (it.second != WANTED) continue;
       const size_t bar = it.first.find('|');
-      request["ask"] = "fetch:ns_price";
-      request["data"]["from"] = it.first.substr(0, bar);
-      request["data"]["to"] = it.first.substr(bar + 1);
+      o.job = JOB_NS_PRICE;
+      o.set_ask("fetch:ns_price");
+      o.set("from", it.first.substr(0, bar));
+      o.set("to", it.first.substr(bar + 1));
+      o.set_note(it.first);
       it.second = PRICE_WAIT;
-      ns_asked_ = it.first;
-      ns_asked_station_ = false;
+      any = true;
       break;
     }
   }
-  if (request["ask"].isNull()) return;
-  request["data"]["key"] = ns_key_;
-  spend(false);
-  ns_ask_ = tessera::send(this, request.as<JsonObjectConst>());
-  ns_sent_ms_ = now_ms;
-  if (!ns_ask_) ns_failed_ms_ = now_ms;
+  if (!any) return;
+  o.set("key", ns_key_);
+  if (!out_.put(o)) lost(o, false);
+  flush();
 }
 
 // Two asks a search: the stations (the planner's mode filter) and every stop; found() puts them together.
 void JourneyPlanner::search(const std::string &query) {
-  JsonDocument request;
-  request["ask"] = "fetch:stop_search";
-  request["data"]["q"] = query;
-  search_ask_ = spend(true) ? tessera::send(this, request.as<JsonObjectConst>()) : 0;
-  request["ask"] = "fetch:stop_search_rail";
-  rail_ask_ = spend(true) ? tessera::send(this, request.as<JsonObjectConst>()) : 0;
+  // A search typed on takes the place of one that still waits; the answers of an older one are not used.
+  Out o;
+  o.job = JOB_SEARCH;
+  o.urgent = true;
+  o.owner = ++search_gen_;
+  o.set_ask("fetch:stop_search");
+  o.set("q", query);
+  const bool queued = out_.put(o, true);
+  o.job = JOB_SEARCH_RAIL;
+  o.set_ask("fetch:stop_search_rail");
+  out_.put(o, true);
   found_.clear();
   found_all_.clear();
   found_rail_.clear();
-  search_wait_ = search_ask_ ? "waiting" : "failed";
+  search_wait_ = queued ? "waiting" : "failed";
   version_++;
+  flush();
 }
 
 // The stops found: the stations first (those of the station search, then those of the plain one), then metro and tram
@@ -646,7 +696,11 @@ void JourneyPlanner::merge_found() {
 void JourneyPlanner::on_message(JsonObjectConst m) {
   const uint32_t re = m["re"] | 0u;
   const bool ok = m["ok"] | false;
-  if (re && re == trips_ask_) {
+  // What the answer answers: the queue knows its ask.
+  Out o;
+  if (!out_.take(re, &o)) return;
+  if (o.job == JOB_TRIPS) {
+    if (o.owner != trips_gen_) return;  // a newer ask of the route is on its way
     if (ok) {
       legs_ = legs_of(m["result"]["items"].as<JsonArrayConst>());
       stale_ = m["result"]["stale"] | false;
@@ -656,12 +710,14 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     } else {
       stale_ = true;  // keep the journeys we had, and say they may be old
     }
-  } else if (re && std::any_of(held_.begin(), held_.end(), [&](const Held &h) { return h.cache.flying() == re; })) {
+  } else if (o.job == JOB_MORE) {
     // An answer of the journeys after or before the first: it takes the place of what its ask had before.
     const Legs legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : Legs();
-    for (Held &h : held_) h.cache.answered(re, ok, legs, millis());
-  } else if (re && re == ns_ask_) {
-    ns_ask_ = 0;
+    for (Held &h : held_)
+      if (h.id == o.owner) h.cache.answered(re, ok, legs, millis());
+  } else if (o.job == JOB_NS_STATION || o.job == JOB_NS_PRICE) {
+    const bool station = o.job == JOB_NS_STATION;
+    const std::string asked = o.note;
     if (!ok) {
       // What the app said ("HTTP 401", "not filled in: key", ...), for the line under the steps.
       const char *why = m["error"] | "";
@@ -671,17 +727,17 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
       // A station asked again in ten minutes; a price that failed (NS answers some with an error) stays out until the
       // screen starts again, so it is not asked over and over.
       ns_failed_ms_ = millis();
-      if (ns_asked_station_) ns_codes_[ns_asked_] = "?";
-      else ns_prices_[ns_asked_] = PRICE_NONE;
+      if (station) ns_codes_[asked] = "?";
+      else ns_prices_[asked] = PRICE_NONE;
       version_++;
       return;
     }
     ns_failed_ms_ = 0;
     ns_error_.clear();
     JsonArrayConst items = m["result"]["items"].as<JsonArrayConst>();
-    if (ns_asked_station_) {
+    if (station) {
       const char *code = items.size() ? (items[0]["code"] | "") : "";
-      ns_codes_[ns_asked_] = *code ? code : "-";
+      ns_codes_[asked] = *code ? code : "-";
     } else {
       // Second class, one way, without a discount; else the lowest second-class price there is.
       int full = -1, lowest = -1;
@@ -693,10 +749,11 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
         if (discount.empty() || discount == "NONE" || discount == "NO_DISCOUNT") full = full < 0 ? cents : full;
         lowest = lowest < 0 ? cents : std::min(lowest, cents);
       }
-      ns_prices_[ns_asked_] = full >= 0 ? full : lowest >= 0 ? lowest : PRICE_NONE;
+      ns_prices_[asked] = full >= 0 ? full : lowest >= 0 ? lowest : PRICE_NONE;
     }
-  } else if (re && (re == search_ask_ || re == rail_ask_)) {
-    const bool rail = re == rail_ask_;
+  } else if (o.job == JOB_SEARCH || o.job == JOB_SEARCH_RAIL) {
+    if (o.owner != search_gen_) return;  // the answer of a search typed on since
+    const bool rail = o.job == JOB_SEARCH_RAIL;
     BigVec<Stop> &into = rail ? found_rail_ : found_all_;
     into.clear();
     if (ok) {
@@ -718,20 +775,20 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
 // The journeys of the first answer, then those of each answer after it (the plugin asks for them with the time after
 // the last journey), each answer put into journeys on its own: a journey never takes legs of another answer. Sorted by
 // when they leave, without one that came twice.
-static const Journeys &journeys_with_later(const Legs &first, JourneyPlanner *plugin,
+static Snapshot journeys_with_later(const Legs &first, JourneyPlanner *plugin,
                                                        const Route &route, bool every, uint64_t *stamp) {
   return plugin->journeys(first, route, every, stamp);
 }
 
-const Journeys &JourneyPlanner::journeys(const Legs &first, const Route &route, bool every,
+Snapshot JourneyPlanner::journeys(const Legs &first, const Route &route, bool every,
                                                      uint64_t *stamp) {
   if (!route.valid()) {
     // No route: the first answer's journeys, kept as well.
-    static Journeys plain;
+    static Snapshot plain = no_journeys();
     static uint64_t plain_stamp = ~0ull;
     const uint64_t st = (static_cast<uint64_t>(first.size()) << 40) ^ (first.empty() ? 0 : first.front().at);
     if (st != plain_stamp) {
-      plain = journeys_of(first);
+      plain = snapshot(journeys_of(first));
       plain_stamp = st;
     }
     if (stamp) *stamp = st;
@@ -753,6 +810,7 @@ const Journeys &JourneyPlanner::journeys(const Legs &first, const Route &route, 
                                    [](const Held &a, const Held &b) { return a.used_ms < b.used_ms; }));
     held_.push_back(Held{});
     h = &held_.back();
+    h->id = ++held_ids_;
     h->key = key;
     h->route = route;
     h->cache.hold(key);
@@ -774,7 +832,7 @@ const Journeys &JourneyPlanner::journeys(const Legs &first, const Route &route, 
   st = st * 1000003u + h->cache.arrive_by;
   const int k = every ? 1 : 0;
   if (st != h->made_stamp[k]) {
-    h->made[k] = h->cache.journeys(h->first, now, every);
+    h->made[k] = snapshot(h->cache.journeys(h->first, now, every));
     h->made_stamp[k] = st;
   }
   if (stamp) *stamp = st;
@@ -921,23 +979,20 @@ class JourneysTile : public tessera::Tile {
 
     // A copy only when they changed (journeys() keeps them; a copy a second scatters the chip's small memory).
     uint64_t stamp = 0;
-    const Journeys &now_journeys =
-        journeys_with_later(screen ? plugin_->screen_legs() : own_legs_, plugin_, route, false, &stamp);
-    if (stamp != journeys_stamp_ || journeys_.size() != now_journeys.size()) {
-      journeys_ = now_journeys;
-      journeys_stamp_ = stamp;
-    }
+    // The plugin's set itself, shared (no copy).
+    journeys_ = journeys_with_later(screen ? plugin_->screen_legs() : own_legs_, plugin_, route, false, &stamp);
+    journeys_stamp_ = stamp;
     const std::string &wait = screen ? plugin_->screen_wait() : own_wait_;
     const bool stale = screen ? plugin_->screen_stale() : own_stale_;
     // The journeys you can still make: not gone, and not leaving before you could walk to the stop.
     shown_.clear();
-    for (const Journey &j : journeys_)
+    for (const Journey &j : *journeys_)
       if (now && j.departs() + 30 >= now + static_cast<uint32_t>(walk_) * 60) shown_.push_back(j.departs());
     // A time to arrive: the last journeys, the ones that arrive closest to it.
     if (screen && plugin_->arrive() && shown_.size() > rows_.size())
       shown_.erase(shown_.begin(), shown_.end() - static_cast<long>(rows_.size()));
     const char *why = !route.valid() ? "choose" : !now ? "waiting"
-                      : !wait.empty() && journeys_.empty() ? (wait == "failed" ? "failed" : wait == "too_large" ? "too_large" : "waiting")
+                      : !wait.empty() && journeys_->empty() ? (wait == "failed" ? "failed" : wait == "too_large" ? "too_large" : "waiting")
                                                 : shown_.empty() ? (stale ? "waiting" : "none") : nullptr;
     ui::set_text(note_, why ? T(plugin_, why) : (stale && shown_.size() < rows_.size() ? T(plugin_, "old") : ""));
     if (!why && stale && shown_.size() < rows_.size())
@@ -1004,7 +1059,7 @@ class JourneysTile : public tessera::Tile {
   };
 
   const Journey *find(uint32_t departs) const {
-    for (const Journey &j : journeys_)
+    for (const Journey &j : *journeys_)
       if (j.departs() == departs) return &j;
     return nullptr;
   }
@@ -1199,7 +1254,7 @@ class JourneysTile : public tessera::Tile {
        show_dur_ = true, show_change_ = true;
   std::string name_, own_wait_;
   Legs own_legs_;
-  Journeys journeys_;
+  Snapshot journeys_ = no_journeys();
   uint64_t journeys_stamp_ = ~0ull;
   std::vector<uint32_t> shown_;
   std::vector<Row> rows_;
@@ -1435,7 +1490,7 @@ class ListCard : public tessera::Card, public Lit {
     const int i = at.y / row_h_;
     const size_t n = static_cast<size_t>(page_ * count_ + i);
     if (at.y < 0 || i >= count_ || n >= shown_.size()) return;
-    const Journey &j = shown_[n];
+    const Journey &j = *shown_[n];
     // The row lights up grey, as a key does; its steps open when it goes back (unlight, the plugin's next interval).
     plugin_->choose(tile_, j.departs());
     if (pressed_ >= 0) shown(rows_[pressed_].fill, false);
@@ -1466,7 +1521,7 @@ class ListCard : public tessera::Card, public Lit {
   // Earlier journeys can still be made: the first one leaves ten minutes or more from now.
   bool earlier() const {
     const uint32_t now = tessera::epoch();
-    return !shown_.empty() && now && shown_.front().departs() > now + 600;
+    return !shown_.empty() && now && shown_.front()->departs() > now + 600;
   }
 
   // A key at the right: a page up or down (an arrow), or a word at the end of the list (Earlier, Later); hidden for none.
@@ -1482,15 +1537,16 @@ class ListCard : public tessera::Card, public Lit {
     minute_ = now / 60;
     const Route route = plugin_->route(tile_);
     const Legs &first = plugin_->changed() ? plugin_->screen_legs() : own_legs_;
-    const Journeys &all = journeys_with_later(first, plugin_, route, true);
+    // The plugin's set, shared; the rows point into it.
+    all_ = journeys_with_later(first, plugin_, route, true);
     shown_.clear();
-    for (const Journey &j : all)
-      if (!now || j.departs() + 30 >= now) shown_.push_back(j);
+    for (const Journey &j : *all_)
+      if (!now || j.departs() + 30 >= now) shown_.push_back(&j);
     // Open at the page of the journey tapped on the tile.
     if (to_chosen) {
       const uint32_t chosen = plugin_->chosen(tile_);
       for (size_t n = 0; n < shown_.size(); n++)
-        if (shown_[n].departs() == chosen) page_ = static_cast<int>(n) / count_;
+        if (shown_[n]->departs() == chosen) page_ = static_cast<int>(n) / count_;
     }
     page_ = std::min(page_, pages() - 1);
     paint();
@@ -1507,7 +1563,7 @@ class ListCard : public tessera::Card, public Lit {
     for (int i = 0; i < count_; i++) {
       Row &r = rows_[i];
       const size_t n = static_cast<size_t>(page_ * count_ + i);
-      const Journey *j = n < shown_.size() ? &shown_[n] : nullptr;
+      const Journey *j = n < shown_.size() ? shown_[n] : nullptr;
       shown(r.fill, i == pressed_);
       shown(r.line, j && n + 1 < shown_.size() && i + 1 < count_);
       for (lv_obj_t *o : {r.times, r.duration, r.more, r.clock}) shown(o, j != nullptr);
@@ -1653,7 +1709,8 @@ class ListCard : public tessera::Card, public Lit {
   bool icons_ = true;
   uint32_t version_ = 0, minute_ = 0;
   Legs own_legs_;
-  Journeys shown_;
+  Snapshot all_ = no_journeys();
+  BigVec<const Journey *> shown_;  // into all_
   Row rows_[MAX_ROWS];
   lv_obj_t *panel_{}, *note_{};
   Rail rail_;
@@ -1777,8 +1834,9 @@ class TripCard : public tessera::Card {
     version_ = plugin_->version();
     steps_.clear();
     const uint32_t chosen = plugin_->chosen(tile_);
-    const Journeys &all =
+    const Snapshot snap =
         journeys_with_later(plugin_->changed() ? plugin_->screen_legs() : own_legs_, plugin_, plugin_->route(tile_), true);
+    const Journeys &all = *snap;
     const Journey *found = nullptr;
     for (const Journey &j : all)
       if (j.departs() == chosen) found = &j;

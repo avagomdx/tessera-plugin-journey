@@ -16,6 +16,7 @@
 //   4. journeys that leave within two hours, when their answer is ten minutes old.
 // A journey further away is asked once. An ask that fails waits half a minute before the next.
 #include <algorithm>
+#include <memory>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -29,6 +30,15 @@ struct Journey {
   uint32_t arrives() const { return legs.empty() ? 0 : legs.back().end; }
 };
 using Journeys = BigVec<Journey>;
+
+// The journeys as made once for a route, shared and never changed: a tile and its cards keep the same set instead of
+// a copy each, and a set a card still holds stays while the plugin makes the next one (or forgets the route).
+using Snapshot = std::shared_ptr<const Journeys>;
+inline Snapshot snapshot(Journeys &&js) { return std::allocate_shared<Journeys>(BigAlloc<Journeys>(), std::move(js)); }
+inline const Snapshot &no_journeys() {
+  static const Snapshot none = snapshot(Journeys());
+  return none;
+}
 
 // The legs of one answer back into journeys. A journey's legs follow each other in time; the next journey starts where
 // a leg leaves before the one before it, or from the same stop as the journey's first leg.
@@ -100,7 +110,7 @@ class JourneyCache {
   // minutes late.
   // `every`: also every journey that arrives late (the list); without it only the first late one, as the tile shows.
   Journeys journeys(const Legs &first, uint32_t now, bool every = false) const {
-    Journeys all = journeys_of(first);
+    Journeys all = base_of(first);
     for (const Slot &s : slots_)
       for (const Journey &j : s.journeys) all.push_back(j);
     if (now)
@@ -127,21 +137,38 @@ class JourneyCache {
     if (flying_ && now_ms - flying_ms_ < 20000) return false;  // one at a time; an answer 20 s late is lost
     flying_ = 0;
     if (failed_ms_ && now_ms - failed_ms_ < 30000) return false;
-    const Journeys base = journeys_of(first);
+    const Journeys &base = base_of(first);
     if (base.empty() || !now) return false;
     drop_gone(now, now_ms);
     // A slot that holds only journeys of the first answer stays (it says its time was asked) but is not refreshed
     // (stale): the first answer is kept fresh elsewhere. Throwing it away would ask its time again and again.
 
-    // What is there, and where it ends.
-    Journeys all = base;
+    // What is there, and where it ends: pointers to the journeys (this runs often; a copy of each journey with its
+    // steps and texts each time scattered the memory).
+    BigVec<const Journey *> all;
+    size_t total = base.size();
+    for (const Slot &s : slots_) total += s.journeys.size();
+    all.reserve(total);
+    uint32_t first_dep = 0;
+    auto take = [&](const Journey &j) {
+      if (j.departs() + 30 < now) return;
+      all.push_back(&j);
+      first_dep = first_dep ? std::min(first_dep, j.departs()) : j.departs();
+    };
+    for (const Journey &j : base) take(j);
     for (const Slot &s : slots_)
-      for (const Journey &j : s.journeys) all.push_back(j);
-    all.erase(std::remove_if(all.begin(), all.end(), [&](const Journey &j) { return j.departs() + 30 < now; }),
+      for (const Journey &j : s.journeys) take(j);
+    // Sorted, a journey that came twice once (as sort_journeys does).
+    std::stable_sort(all.begin(), all.end(),
+                     [](const Journey *a, const Journey *b) { return a->departs() < b->departs(); });
+    all.erase(std::unique(all.begin(), all.end(),
+                          [](const Journey *a, const Journey *b) {
+                            return a->departs() == b->departs() && a->arrives() == b->arrives();
+                          }),
               all.end());
-    sort_journeys(all);
     uint32_t last_dep = 0, first_arr = 0, base_dep = 0, base_arr = 0;
-    for (const Journey &j : all) {
+    for (const Journey *jp : all) {
+      const Journey &j = *jp;
       last_dep = std::max(last_dep, j.departs());
       first_arr = first_arr ? std::min(first_arr, j.arrives()) : j.arrives();
     }
@@ -154,7 +181,8 @@ class JourneyCache {
     // time until one arrives after it (at most three asks).
     int after = 0, in_time = 0, late = 0;
     uint32_t in_time_dep = 0;
-    for (const Journey &j : all) {
+    for (const Journey *jp : all) {
+      const Journey &j = *jp;
       if (j.departs() > base_dep) after++;
       if (arrive_by && j.arrives() <= arrive_by) {
         in_time++;
@@ -181,15 +209,15 @@ class JourneyCache {
 
     // Missing before: for a time to arrive, journeys before the first that still leave after now; Earlier the same.
     int before_base = 0;
-    for (const Journey &j : all)
-      if (j.departs() < base_dep) before_base++;
+    for (const Journey *jp : all)
+      if (jp->departs() < base_dep) before_base++;
     const int want_before = arrive_by ? later + before : before;
     Ask earlier{Ask::ARRIVE, first_arr > 60 ? first_arr - 60 : 0};
     if (const Slot *s = find(earlier); s && !s->journeys.empty() && earliest_arrive > now + 600)
       earlier.time = earliest_arrive - 600;
     // Before the earliest there is, while that one still leaves later than now (one before it could too).
     const bool can_earlier =
-        first_arr > 60 && !all.empty() && all.front().departs() > now && earlier.time > now && !known(earlier);
+        first_arr > 60 && !all.empty() && first_dep > now && earlier.time > now && !known(earlier);
     auto missing_before = [&](int want) { return before_base < want && can_earlier; };
 
     // For a time to arrive: the first journey after the last one in time, asked until one arrives late.
@@ -209,8 +237,8 @@ class JourneyCache {
     if (missing_after(later)) return go(ask_after(), now_ms, ask);
     if (arrive_by && in_time_dep && after_arrive > 0) {
       int later_than = 0;
-      for (const Journey &j : all)
-        if (j.departs() > in_time_dep) later_than++;
+      for (const Journey *jp : all)
+        if (jp->departs() > in_time_dep) later_than++;
       const Ask more{Ask::LEAVE, last_dep + 60};
       if (later_than < after_arrive && !known(more)) return go(more, now_ms, ask);
     }
@@ -315,6 +343,18 @@ class JourneyCache {
   std::string key_;
   uint32_t changes_ = 0;
   BigVec<Slot> slots_;
+  // The journeys of the first answer, made once per answer (not on every look).
+  mutable Journeys base_;
+  mutable uint64_t base_stamp_ = ~0ull;
+  const Journeys &base_of(const Legs &first) const {
+    uint64_t st = first.size();
+    if (!first.empty()) st = (st * 1000003u + first.front().at) * 1000003u + first.back().end;
+    if (st != base_stamp_) {
+      base_ = journeys_of(first);
+      base_stamp_ = st;
+    }
+    return base_;
+  }
   Ask flying_ask_;
   uint32_t flying_ = 0, flying_ms_ = 0, failed_ms_ = 0;
   int late_asks_ = 0;
