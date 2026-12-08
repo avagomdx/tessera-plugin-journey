@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.1 - 2026-12-10
+- On the tile and in the list the vehicles (and their "+2") take the room they need first; the train price shows only
+  where room is left after them, and no longer runs through them. The steps always show it.
+
 ## 0.16.0 - 2026-12-10
 - A scroll bar as a phone has one, the same in the list and the steps: a narrow rounded track with a key at each end (a
   chevron for a page; at the ends of the list a blue arrow for Earlier and Later) and a thumb that shows where the page

@@ -1113,9 +1113,8 @@ class JourneysTile : public tessera::Tile {
     shown(r.price, pw > 0);
     place(r.price, price, Font::BODY, dx - cw - ui::px(14) - pw, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
     ui::set_color(r.price, theme::MUTED);
-    const int limit = single_ ? width_ - (until.empty() ? 0 : bw + ui::px(10))
-                      : dur_shown ? dx - cw - ui::px(12) - (pw ? pw + ui::px(10) : 0)
-                                  : width_;
+    // The vehicles take the room they need first; the price only where it is left (else it stays for the steps).
+    const int limit = single_ ? width_ - (until.empty() ? 0 : bw + ui::px(10)) : dur_shown ? dx - cw - ui::px(12) : width_;
 
     // The chips: every ride, and a walk as its icon alone; the walks of a transfer are left out (steps.h).
     std::vector<const Leg *> chips;
@@ -1171,6 +1170,12 @@ class JourneysTile : public tessera::Tile {
         ui::set_text(r.more, "");
       }
     }
+    // Where the vehicles end ("+2" included): the price shows only if it fits after them.
+    int chips_end = cx;
+    const char *more = lv_label_get_text(r.more);
+    if (more && *more && !lv_obj_has_flag(r.more, LV_OBJ_FLAG_HIDDEN))
+      chips_end = std::max(chips_end, static_cast<int>(lv_obj_get_x(r.more)) + ui::text_width(more, Font::BODY));
+    if (pw && chips_end + ui::px(10) > dx - cw - ui::px(14) - pw) shown(r.price, false);
     // The thin line under the journey.
     lv_obj_set_size(r.line, width_, 1);
     // The line halfway between this journey's foot and the next one's top.
@@ -1563,7 +1568,8 @@ class ListCard : public tessera::Card, public Lit {
       ui::set_color(r.price, theme::MUTED);
       lv_obj_set_size(r.price, std::max(1, pw), ui::line_height(Font::BODY));
       lv_obj_set_pos(r.price, right - dw - cw - ui::px(14) - pw, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
-      const int limit = right - dw - cw - ui::px(16) - (pw ? pw + ui::px(10) : 0);
+      // The vehicles take the room they need first; the price only where it is left (else it stays for the steps).
+      const int limit = right - dw - cw - ui::px(16);
       std::vector<const Leg *> marks;
       for (size_t l = 0; l < j->legs.size(); l++)
         if (!transfer_walk(j->legs, l)) marks.push_back(&j->legs[l]);
@@ -1618,6 +1624,9 @@ class ListCard : public tessera::Card, public Lit {
       ui::set_color(r.more, theme::MUTED);
       lv_obj_set_size(r.more, std::max(1, ui::text_width("+9", Font::BODY) + ui::px(4)), ui::line_height(Font::BODY));
       lv_obj_set_pos(r.more, x + ui::px(4), y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
+      // Where the vehicles end ("+2" included): the price shows only if it fits after them.
+      const int chips_end = x + (rest > 0 ? ui::px(4) + ui::text_width("+" + std::to_string(rest), Font::BODY) : 0);
+      if (pw && chips_end + ui::px(10) > right - dw - cw - ui::px(14) - pw) shown(r.price, false);
     }
     // The scroll bar: up a page, or Earlier on the first; down a page, or Later on the last.
     const bool up = page_ > 0, down = page_ + 1 < pages();
