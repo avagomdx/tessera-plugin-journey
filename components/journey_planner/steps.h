@@ -10,24 +10,77 @@
 // then only says its platform, or is left out when it has none.
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#endif
 #include <functional>
 #include <string>
 #include <vector>
 
 namespace esphome::journey_planner {
 
+// Memory for the journeys: the chip's own memory is small (Wi-Fi needs it, and a few hundred KB stay free), the
+// PSRAM beside it holds megabytes. A plain std::vector or std::string never lands there, so the journeys' lists and
+// texts take this allocator: PSRAM first, the chip's memory only where a board has none. Too many journeys in the
+// chip's memory stopped the screen with "Abort" (swapping the route kept the journeys of both ways).
+inline void *big_alloc(size_t bytes) {
+#ifdef ESP_PLATFORM
+  if (void *p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) return p;
+#endif
+  return malloc(bytes);
+}
+inline void big_free(void *p) {
+#ifdef ESP_PLATFORM
+  heap_caps_free(p);
+#else
+  free(p);
+#endif
+}
+// Whether memory runs short: little of the chip's own memory left, or of the PSRAM. Then nothing new is
+// kept (no more journeys read, no other route held) rather than the screen stopping. Never on the computer.
+inline bool memory_low() {
+#ifdef ESP_PLATFORM
+  // (Only the totals: walking the heap for its largest piece shifts the picture of the panel.)
+  return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 56 * 1024 ||
+         heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 256 * 1024;
+#else
+  return false;
+#endif
+}
+
+template <class T> struct BigAlloc {
+  using value_type = T;
+  BigAlloc() = default;
+  template <class U> BigAlloc(const BigAlloc<U> &) {}
+  T *allocate(size_t n) {
+    void *p = big_alloc(n * sizeof(T));
+    if (!p) abort();
+    return static_cast<T *>(p);
+  }
+  void deallocate(T *p, size_t) { big_free(p); }
+  template <class U> bool operator==(const BigAlloc<U> &) const { return true; }
+  template <class U> bool operator!=(const BigAlloc<U> &) const { return false; }
+};
+template <class T> using BigVec = std::vector<T, BigAlloc<T>>;
+using BigText = std::basic_string<char, std::char_traits<char>, BigAlloc<char>>;
+
 struct Leg {
-  std::string mode, line, head, from, track, to, end_track;
-  std::string from_kind, to_kind;  // what kind of stop each end is, as the planner says (BUS, RAIL, TRAM, ...)
+  BigText mode, line, head, from, track, to, end_track;
+  BigText from_kind, to_kind;  // what kind of stop each end is, as the planner says (BUS, RAIL, TRAM, ...)
   uint32_t at = 0, plan = 0, end = 0;
   bool walk() const { return mode == "WALK"; }
 };
+using Legs = BigVec<Leg>;
+
+// A text of a leg as a plain text (for what is shown, which lives only while it is drawn).
+inline std::string str(const BigText &t) { return std::string(t.data(), t.size()); }
 
 // A walk of at most this long between two rides is part of the transfer.
 static constexpr uint32_t TRANSFER_WALK_S = 8 * 60;
 
 // Whether leg `i` of a journey is a walk that belongs to a transfer: between two rides, and short.
-inline bool transfer_walk(const std::vector<Leg> &legs, size_t i) {
+inline bool transfer_walk(const Legs &legs, size_t i) {
   if (i == 0 || i + 1 >= legs.size() || !legs[i].walk()) return false;
   if (legs[i - 1].walk() || legs[i + 1].walk()) return false;
   return legs[i].end <= legs[i].at + TRANSFER_WALK_S;
@@ -41,14 +94,14 @@ inline bool rail_leg(const Leg &leg) {
 // The train parts of a journey, as NS prices them: from where the first train of a run of trains leaves to where the
 // last arrives (the walks and waits of a change between two trains stay inside one part). A bus between two trains
 // makes two parts.
-inline std::vector<std::pair<std::string, std::string>> rail_parts(const std::vector<Leg> &legs) {
+inline std::vector<std::pair<std::string, std::string>> rail_parts(const Legs &legs) {
   std::vector<std::pair<std::string, std::string>> out;
   bool open = false;
   for (size_t i = 0; i < legs.size(); i++) {
     const Leg &leg = legs[i];
     if (rail_leg(leg)) {
-      if (open) out.back().second = leg.to;
-      else out.push_back({leg.from, leg.to});
+      if (open) out.back().second = str(leg.to);
+      else out.push_back({str(leg.from), str(leg.to)});
       open = true;
     } else if (!transfer_walk(legs, i)) {
       open = false;
@@ -58,7 +111,7 @@ inline std::vector<std::pair<std::string, std::string>> rail_parts(const std::ve
 }
 
 // Whether every ride of a journey is a train (walks aside): its price is then the whole journey's.
-inline bool only_rail(const std::vector<Leg> &legs) {
+inline bool only_rail(const Legs &legs) {
   for (const Leg &leg : legs)
     if (!leg.walk() && !rail_leg(leg)) return false;
   return true;
@@ -97,7 +150,7 @@ struct Step {
 // A step that is waiting, shown with a grey clock as a ride is with its vehicle.
 static constexpr int WAIT_STEP = -2;
 
-inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords &w) {
+inline std::vector<Step> steps_of(const Legs &legs, const StepWords &w) {
   std::vector<Step> out;
   // The steps: every leg but the walks of a transfer (they come as a walk of their own between the two rides).
   std::vector<size_t> parts;
@@ -109,15 +162,15 @@ inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords 
   auto rail = [](const Leg &leg) {
     return leg.mode.find("RAIL") != std::string::npos || leg.mode == "SUBWAY" || leg.mode == "METRO";
   };
-  auto track_of = [&](const std::string &track, const Leg &leg) {
-    return track.empty() ? std::string() : w.fill(rail(leg) ? w.track : w.bay, "track", track);
+  auto track_of = [&](const BigText &track, const Leg &leg) {
+    return track.empty() ? std::string() : w.fill(rail(leg) ? w.track : w.bay, "track", str(track));
   };
   auto duration_of = [&](uint32_t from, uint32_t to) { return w.duration(to > from ? to - from : 0); };
 
   // What kind a stop is: the vehicle that leaves or arrives there (a bus stop at a station is the bus's, though the
   // planner gives the station's kinds first); for the end of a walk what the planner says the stop is.
-  auto kind_from = [](const Leg &leg) -> std::string { return leg.walk() ? leg.from_kind : leg.mode; };
-  auto kind_to = [](const Leg &leg) -> std::string { return leg.walk() ? leg.to_kind : leg.mode; };
+  auto kind_from = [](const Leg &leg) -> std::string { return str(leg.walk() ? leg.from_kind : leg.mode); };
+  auto kind_to = [](const Leg &leg) -> std::string { return str(leg.walk() ? leg.to_kind : leg.mode); };
 
   for (size_t p = 0; p < parts.size(); p++) {
     const Leg &leg = legs[parts[p]];
@@ -126,16 +179,16 @@ inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords 
     // platform, or after a wait; else not said twice.
     const bool same = before && leg.from == before->to;
     if (!same || (!leg.track.empty() && leg.track != before->end_track) || leg.at >= before->end + 60)
-      out.push_back({leg.at, leg.from, false, -1, track_of(leg.track, leg), kind_from(leg)});
+      out.push_back({leg.at, str(leg.from), false, -1, track_of(leg.track, leg), kind_from(leg)});
     // The ride ("82 towards Amersfoort CS") or the walk ("Walk"), and how long it takes at the right.
     std::string ride = leg.walk() ? w.walk : w.name(leg);
     if (!leg.walk() && !leg.head.empty()) {
       ride = w.fill(w.towards, "line", ride);
-      ride = w.fill(ride, "head", leg.head);
+      ride = w.fill(ride, "head", str(leg.head));
     }
     out.push_back({0, ride, true, static_cast<int>(parts[p]), duration_of(leg.at, leg.end)});
     // Where it arrives, with its platform at the right.
-    out.push_back({leg.end, leg.to, false, -1, track_of(leg.end_track, leg), kind_to(leg)});
+    out.push_back({leg.end, str(leg.to), false, -1, track_of(leg.end_track, leg), kind_to(leg)});
     // Between this step and the next: the walk of a transfer as a walk ("Walk", 4 min), the rest of the time as a
     // wait ("Wait", 4 min), each a step of its own.
     if (p + 1 < parts.size()) {

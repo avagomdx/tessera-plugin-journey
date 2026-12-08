@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.2 - 2026-12-10
+- Fixed: the screen could restart ("Abort") after swapping the route or paging down. The journeys, their steps and
+  the stops found now live in the PSRAM beside the chip (megabytes) instead of the chip's own small memory, which
+  Wi-Fi needs as well. At most two routes are kept (the one shown and the one before a swap), at most 15 journeys
+  in the list, and at most 96 steps of one answer. When memory runs short nonetheless, the plugin keeps nothing new
+  (no more journeys read, no other route kept) instead of the screen stopping.
 ## 0.16.1 - 2026-12-10
 - On the tile and in the list the vehicles (and their "+2") take the room they need first; the train price shows only
   where room is left after them, and no longer runs through them. The steps always show it.

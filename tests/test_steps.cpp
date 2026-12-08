@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
     return std::string(b);
   };
   w.duration = [](uint32_t s) { return std::to_string((s + 30) / 60) + " min"; };
-  w.name = [](const Leg &l) { return l.line; };
+  w.name = [](const Leg &l) { return str(l.line); };
   w.fill = [](const std::string &t, const char *name, const std::string &v) {
     std::string out = t, key = std::string("{") + name + "}";
     auto at = out.find(key);
@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
     return out;
   };
   for (JsonObject it : doc["itineraries"].as<JsonArray>()) {
-    std::vector<Leg> legs;
+    Legs legs;
     for (JsonObject l : it["legs"].as<JsonArray>()) {
       Leg leg;
       leg.mode = l["mode"] | "";

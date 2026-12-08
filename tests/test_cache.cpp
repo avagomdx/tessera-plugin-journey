@@ -19,8 +19,8 @@ static std::string hm(uint32_t t) {
 // starts earlier), the one the screens have already. A cache that throws such an answer away asks again and again.
 static bool quirk = false;
 
-static std::vector<Leg> plan(Ask a) {
-  std::vector<Leg> out;
+static Legs plan(Ask a) {
+  Legs out;
   uint32_t best = 0;
   for (uint32_t d = at(6, 21); d <= at(22, 51); d += 1800) {
     if (a.kind == Ask::LEAVE && d + (quirk ? 120 : 0) >= a.time) { best = d; break; }
@@ -45,7 +45,7 @@ struct Run {
   bool seen = true;
   Ask pending;
   bool waiting = false;
-  std::vector<Leg> first;
+  Legs first;
   // A quarter second of the plugin: an answer that is due, then maybe an ask.
   void tick() {
     ms += 250;

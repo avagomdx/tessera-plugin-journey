@@ -27,9 +27,13 @@ namespace ui = tessera::ui;
 
 // ---- The data ----
 
-std::vector<Leg> legs_of(JsonArrayConst items) {
-  std::vector<Leg> out;
+Legs legs_of(JsonArrayConst items) {
+  Legs out;
+  // At most this many steps of one answer (a few journeys of a few steps each), and none more when memory runs short.
+  static constexpr size_t MOST_LEGS = 96;
+  out.reserve(std::min<size_t>(items.size(), MOST_LEGS));
   for (JsonObjectConst item : items) {
+    if (out.size() >= MOST_LEGS || memory_low()) break;
     Leg leg;
     leg.mode = item["mode"] | "";
     leg.line = item["line"] | "";
@@ -56,7 +60,7 @@ static std::string duration_text(const tessera::Plugin *plugin, uint32_t seconds
 // long it takes ("6 min").
 static std::string name_of(const tessera::Plugin *plugin, const Leg &leg) {
   if (leg.mode == "WALK") return duration_text(plugin, leg.end > leg.at ? leg.end - leg.at : 0);
-  if (!leg.line.empty() && leg.line != "?") return leg.line;
+  if (!leg.line.empty() && leg.line != "?") return str(leg.line);
   if (leg.mode == "BUS" || leg.mode == "COACH") return T(plugin, "bus");
   if (leg.mode == "FERRY") return T(plugin, "ferry");
   if (leg.mode == "TRAM") return T(plugin, "tram");
@@ -84,7 +88,8 @@ static constexpr uint32_t ICON_BUS = 0xF00E7, ICON_TRAIN = 0xF052C, ICON_ARROW =
 // metro in purple, a ferry in a softer blue, and a walk in green. The colours are the same in light and dark.
 enum class Vehicle : uint8_t { BUS, RAIL, TRAM, METRO, FERRY, WALK };
 
-static Vehicle vehicle_of(const std::string &mode) {
+static Vehicle vehicle_of(const char *mode_text) {
+  const std::string mode(mode_text);
   if (mode == "WALK") return Vehicle::WALK;
   if (mode == "BUS" || mode == "COACH") return Vehicle::BUS;
   if (mode == "TRAM" || mode == "FUNICULAR" || mode == "CABLE_CAR" || mode == "AERIAL_LIFT") return Vehicle::TRAM;
@@ -464,7 +469,7 @@ void JourneyPlanner::on_interval(uint32_t now_ms) {
 
 // "2026-12-07T18:20:00Z": a moment as the planner takes it.
 // Forward: used by the tile and the card, defined after the plugin's methods.
-static const std::vector<Journey> &journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
+static const Journeys &journeys_with_later(const Legs &first, JourneyPlanner *plugin,
                                                        const Route &route, bool every = false,
                                                        uint64_t *stamp = nullptr);
 
@@ -625,8 +630,8 @@ void JourneyPlanner::merge_found() {
     if (stop.kind == "SUBWAY" || stop.kind == "METRO" || stop.kind == "TRAM") return 1;
     return 2;
   };
-  std::vector<Stop> all = found_rail_;
-  std::vector<Stop> rest = found_all_;
+  BigVec<Stop> all = found_rail_;
+  BigVec<Stop> rest = found_all_;
   std::stable_sort(rest.begin(), rest.end(), [&](const Stop &a, const Stop &b) { return rank(a) < rank(b); });
   for (Stop &stop : rest) all.push_back(std::move(stop));
   found_.clear();
@@ -653,7 +658,7 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     }
   } else if (re && std::any_of(held_.begin(), held_.end(), [&](const Held &h) { return h.cache.flying() == re; })) {
     // An answer of the journeys after or before the first: it takes the place of what its ask had before.
-    const std::vector<Leg> legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : std::vector<Leg>();
+    const Legs legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : Legs();
     for (Held &h : held_) h.cache.answered(re, ok, legs, millis());
   } else if (re && re == ns_ask_) {
     ns_ask_ = 0;
@@ -692,7 +697,7 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     }
   } else if (re && (re == search_ask_ || re == rail_ask_)) {
     const bool rail = re == rail_ask_;
-    std::vector<Stop> &into = rail ? found_rail_ : found_all_;
+    BigVec<Stop> &into = rail ? found_rail_ : found_all_;
     into.clear();
     if (ok) {
       for (JsonObjectConst item : m["result"]["items"].as<JsonArrayConst>()) {
@@ -713,16 +718,16 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
 // The journeys of the first answer, then those of each answer after it (the plugin asks for them with the time after
 // the last journey), each answer put into journeys on its own: a journey never takes legs of another answer. Sorted by
 // when they leave, without one that came twice.
-static const std::vector<Journey> &journeys_with_later(const std::vector<Leg> &first, JourneyPlanner *plugin,
+static const Journeys &journeys_with_later(const Legs &first, JourneyPlanner *plugin,
                                                        const Route &route, bool every, uint64_t *stamp) {
   return plugin->journeys(first, route, every, stamp);
 }
 
-const std::vector<Journey> &JourneyPlanner::journeys(const std::vector<Leg> &first, const Route &route, bool every,
+const Journeys &JourneyPlanner::journeys(const Legs &first, const Route &route, bool every,
                                                      uint64_t *stamp) {
   if (!route.valid()) {
     // No route: the first answer's journeys, kept as well.
-    static std::vector<Journey> plain;
+    static Journeys plain;
     static uint64_t plain_stamp = ~0ull;
     const uint64_t st = (static_cast<uint64_t>(first.size()) << 40) ^ (first.empty() ? 0 : first.front().at);
     if (st != plain_stamp) {
@@ -740,8 +745,10 @@ const std::vector<Journey> &JourneyPlanner::journeys(const std::vector<Leg> &fir
   for (Held &x : held_)
     if (x.key == key) h = &x;
   if (!h) {
-    // A fourth route takes the place of the one looked at longest ago.
-    if (held_.size() >= 3)
+    // A third route takes the place of the one looked at longest ago (swapping a route makes another one); when
+    // memory runs short only the new route is kept.
+    if (memory_low()) held_.clear();
+    if (held_.size() >= 2)
       held_.erase(std::min_element(held_.begin(), held_.end(),
                                    [](const Held &a, const Held &b) { return a.used_ms < b.used_ms; }));
     held_.push_back(Held{});
@@ -914,7 +921,7 @@ class JourneysTile : public tessera::Tile {
 
     // A copy only when they changed (journeys() keeps them; a copy a second scatters the chip's small memory).
     uint64_t stamp = 0;
-    const std::vector<Journey> &now_journeys =
+    const Journeys &now_journeys =
         journeys_with_later(screen ? plugin_->screen_legs() : own_legs_, plugin_, route, false, &stamp);
     if (stamp != journeys_stamp_ || journeys_.size() != now_journeys.size()) {
       journeys_ = now_journeys;
@@ -1126,7 +1133,7 @@ class JourneysTile : public tessera::Tile {
     for (int k = 0; k < count; k++) {
       const Leg &leg = *chips[k];
       Chip &ch = r.chips[k];
-      const Vehicle v = vehicle_of(leg.mode);
+      const Vehicle v = vehicle_of(leg.mode.c_str());
       // Its icon, or the sign of its letter where the screen has no icon for it.
       const std::string icon = icons_ ? glyph_of(v) : "";
       const std::string letter = icons_ && icon.empty() ? letter_of(plugin_, v) : "";
@@ -1191,8 +1198,8 @@ class JourneysTile : public tessera::Tile {
   bool late_ = true, own_stale_ = false, icons_ = true, painted_ = false, single_ = false, names_ = true,
        show_dur_ = true, show_change_ = true;
   std::string name_, own_wait_;
-  std::vector<Leg> own_legs_;
-  std::vector<Journey> journeys_;
+  Legs own_legs_;
+  Journeys journeys_;
   uint64_t journeys_stamp_ = ~0ull;
   std::vector<uint32_t> shown_;
   std::vector<Row> rows_;
@@ -1454,7 +1461,7 @@ class ListCard : public tessera::Card, public Lit {
   }
 
  private:
-  static constexpr int MAX_ROWS = 6, PER_PAGE = 6, MAX_MARKS = 3, MORE = 5, MOST = 20;
+  static constexpr int MAX_ROWS = 6, PER_PAGE = 6, MAX_MARKS = 3, MORE = 5, MOST = 15;
 
   // Earlier journeys can still be made: the first one leaves ten minutes or more from now.
   bool earlier() const {
@@ -1474,8 +1481,8 @@ class ListCard : public tessera::Card, public Lit {
     const uint32_t now = tessera::epoch();
     minute_ = now / 60;
     const Route route = plugin_->route(tile_);
-    const std::vector<Leg> &first = plugin_->changed() ? plugin_->screen_legs() : own_legs_;
-    const std::vector<Journey> &all = journeys_with_later(first, plugin_, route, true);
+    const Legs &first = plugin_->changed() ? plugin_->screen_legs() : own_legs_;
+    const Journeys &all = journeys_with_later(first, plugin_, route, true);
     shown_.clear();
     for (const Journey &j : all)
       if (!now || j.departs() + 30 >= now) shown_.push_back(j);
@@ -1577,7 +1584,7 @@ class ListCard : public tessera::Card, public Lit {
       const int nx = icons_ ? ui::text_width(ui::icon(ICON_NEXT), Font::ICON_SMALL) + ui::px(4) : ui::px(12);
       for (int k = 0; k < MAX_MARKS && k < static_cast<int>(marks.size()); k++) {
         const Leg &leg = *marks[k];
-        const Vehicle v = vehicle_of(leg.mode);
+        const Vehicle v = vehicle_of(leg.mode.c_str());
         const std::string icon = icons_ ? glyph_of(v) : "";
         const std::string letter = icons_ && icon.empty() ? letter_of(plugin_, v) : "";
         const int iw = !icon.empty() ? ui::text_width(icon, Font::ICON_SMALL) : !letter.empty() ? r.signs[k].side() : 0;
@@ -1645,8 +1652,8 @@ class ListCard : public tessera::Card, public Lit {
   bool arrows_ = true;
   bool icons_ = true;
   uint32_t version_ = 0, minute_ = 0;
-  std::vector<Leg> own_legs_;
-  std::vector<Journey> shown_;
+  Legs own_legs_;
+  Journeys shown_;
   Row rows_[MAX_ROWS];
   lv_obj_t *panel_{}, *note_{};
   Rail rail_;
@@ -1770,7 +1777,7 @@ class TripCard : public tessera::Card {
     version_ = plugin_->version();
     steps_.clear();
     const uint32_t chosen = plugin_->chosen(tile_);
-    const std::vector<Journey> all =
+    const Journeys &all =
         journeys_with_later(plugin_->changed() ? plugin_->screen_legs() : own_legs_, plugin_, plugin_->route(tile_), true);
     const Journey *found = nullptr;
     for (const Journey &j : all)
@@ -1809,7 +1816,7 @@ class TripCard : public tessera::Card {
         return tessera::fill(text.c_str(), name, value);
       };
       for (const ::esphome::journey_planner::Step &st : steps_of(found->legs, w)) {
-        const int kind = st.vehicle >= 0           ? static_cast<int>(vehicle_of(found->legs[st.vehicle].mode))
+        const int kind = st.vehicle >= 0           ? static_cast<int>(vehicle_of(found->legs[st.vehicle].mode.c_str()))
                          : st.vehicle == WAIT_STEP ? WAIT_STEP
                                                    : -1;
         steps_.push_back({st.at, st.text, st.quiet, kind, st.right, st.stop});
@@ -1868,7 +1875,7 @@ class TripCard : public tessera::Card {
         } else if (wait) {
           icon = ui::icon(ICON_CLOCK);
         } else {
-          const Vehicle v = ride ? static_cast<Vehicle>(s.vehicle) : vehicle_of(s.stop);
+          const Vehicle v = ride ? static_cast<Vehicle>(s.vehicle) : vehicle_of(s.stop.c_str());
           icon = glyph_of(v);
           if (icon.empty()) letter = letter_of(plugin_, v);
           colour = mark_of(v);
@@ -1902,8 +1909,8 @@ class TripCard : public tessera::Card {
   bool icons_ = true;
   CardClock clock_;
   uint32_t version_ = 0;
-  std::vector<Leg> own_legs_;
-  std::vector<Step> steps_;
+  Legs own_legs_;
+  BigVec<Step> steps_;
   Line lines_[MAX_LINES];
   lv_obj_t *panel_{};
   Rail rail_;
@@ -2197,8 +2204,8 @@ class RouteCard : public tessera::Card, public Lit {
   }
 
   // What the search offers to tap: the stops found for what is typed, or before anything is typed the recent ones.
-  const std::vector<Stop> &offer() const {
-    static const std::vector<Stop> none;
+  const BigVec<Stop> &offer() const {
+    static const BigVec<Stop> none;
     if (typed_.empty()) return plugin_->recent_stops();
     if (typed_.size() < 2 || typed_ != asked_ || plugin_->search_wait() != "") return none;
     return plugin_->found();
@@ -2236,7 +2243,7 @@ class RouteCard : public tessera::Card, public Lit {
     // A stop found: take it.
     if (y >= results_y_ && y < results_y_ + rows * result_h_) {
       const size_t i = static_cast<size_t>(result_page_ * rows + (y - results_y_) / result_h_);
-      const std::vector<Stop> &offered = offer();
+      const BigVec<Stop> &offered = offer();
       if (i < offered.size()) {
         plugin_->remember_stop(offered[i]);
         (editing_from_ ? draft_.from : draft_.to) = offered[i];
@@ -2560,7 +2567,7 @@ class RouteCard : public tessera::Card, public Lit {
     else if (!typed_.empty() && (typed_ != asked_ || wait == "waiting")) message = T(plugin_, "searching");
     else if (!typed_.empty() && wait == "failed") message = T(plugin_, "search_failed");
     else if (!typed_.empty() && plugin_->found().empty()) message = T(plugin_, "none_found");
-    const std::vector<Stop> &offered = message.empty() ? offer() : std::vector<Stop>();
+    const BigVec<Stop> &offered = message.empty() ? offer() : BigVec<Stop>();
     const int rows = result_rows();
     result_page_ = std::min(result_page_, result_pages() - 1);
     const bool paged = message.empty() && result_pages() > 1;
@@ -2578,7 +2585,7 @@ class RouteCard : public tessera::Card, public Lit {
         if (kind.empty()) {
           icon = ui::icon(ICON_STOP);
         } else {
-          const Vehicle v = vehicle_of(kind);
+          const Vehicle v = vehicle_of(kind.c_str());
           icon = glyph_of(v);
           if (icon.empty()) letter = letter_of(plugin_, v);
           colour = mark_of(v);

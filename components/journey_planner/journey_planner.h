@@ -29,7 +29,7 @@ struct Route {
 // in seconds since 1970.
 
 // The legs of a planner's answer, from the items the app maps (tessera-plugin.yaml, fetches "trips" and "trips_later").
-std::vector<Leg> legs_of(JsonArrayConst items);
+Legs legs_of(JsonArrayConst items);
 
 // The plugin: a tile type ("journeys") with the next journeys between two stops, a card ("trip") with the steps of the
 // journey a finger tapped, and a card ("route") to change the route on the screen.
@@ -102,7 +102,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // Made anew only when something they come from changed (an answer, the first journey, the minute), and kept: the
   // screens ask every second, and copying every journey each time scatters the chip's small memory. `stamp` (if
   // given) changes with them, so a screen copies them only then.
-  const std::vector<Journey> &journeys(const std::vector<Leg> &first, const Route &route, bool every = false,
+  const Journeys &journeys(const Legs &first, const Route &route, bool every = false,
                                        uint64_t *stamp = nullptr);
   // The list opened the steps of a journey: Back from them goes to the list again.
   bool from_list() const { return from_list_; }
@@ -125,7 +125,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
 
   // The stops chosen last on the screen, newest first (at most RECENT), kept in the text entity "Journey recent stops".
   static constexpr size_t RECENT = 5;
-  const std::vector<Stop> &recent_stops() const { return recent_stops_; }
+  const BigVec<Stop> &recent_stops() const { return recent_stops_; }
   void remember_stop(const Stop &stop);
   void on_interval(uint32_t now_ms) override;
   void on_message(JsonObjectConst message) override;
@@ -164,7 +164,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   void set_when(int tile, uint32_t when, bool arrive = false);
 
   // The journeys of the screen's route, and whether they came: "" when they did, else "waiting" or "failed".
-  const std::vector<Leg> &screen_legs() const { return legs_; }
+  const Legs &screen_legs() const { return legs_; }
   const std::string &screen_wait() const { return wait_; }
   bool screen_stale() const { return stale_; }
   uint32_t version() const { return version_; }
@@ -174,7 +174,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
 
   // Stops whose name starts with what was typed on the screen: "" while the answer came, "waiting" or "failed".
   void search(const std::string &query);
-  const std::vector<Stop> &found() const { return found_; }
+  const BigVec<Stop> &found() const { return found_; }
   const std::string &search_wait() const { return search_wait_; }
 
  private:
@@ -183,7 +183,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   void ask_trips();
 
   text::Text *route_{}, *recent_{};
-  std::vector<Stop> recent_stops_;
+  BigVec<Stop> recent_stops_;
   int language_ = -1, later_wanted_ = 0, tile_wanted_ = 3;
   bool from_list_ = false;
   Lit *lit_ = nullptr;
@@ -193,7 +193,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   bool arrive_ = false;
   Route defaults_[MAX_TILES];
   uint32_t chosen_[MAX_TILES] = {};
-  std::vector<Leg> legs_;
+  Legs legs_;
   std::string wait_ = "waiting";
   bool stale_ = false, loaded_ = false;
   uint32_t version_ = 0, seen_ms_ = 0, asked_ms_ = 0, trips_ask_ = 0, search_ask_ = 0;
@@ -210,13 +210,13 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   struct Held {
     std::string key;
     Route route;
-    std::vector<Leg> first;
+    Legs first;
     JourneyCache cache;
     uint32_t used_ms = 0;
-    std::vector<Journey> made[2];  // as the tile shows them, and every one (the list, the steps)
+    Journeys made[2];  // as the tile shows them, and every one (the list, the steps)
     uint64_t made_stamp[2] = {~0ull, ~0ull};
   };
-  std::vector<Held> held_;
+  BigVec<Held> held_;
   // NS: station codes by name ("?" wanted, "~" being asked, "-" none) and prices by "code|code" (cents; PRICE_WAIT,
   // PRICE_NONE, or WANTED), one ask at a time, half a minute apart after one failed.
   static constexpr int WANTED = -3;
@@ -229,7 +229,7 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   std::string ns_error_;  // what the app said when the last NS ask failed; "" after one that worked
   bool ns_asked_station_ = false;
   void pump_ns(uint32_t now_ms);
-  std::vector<Stop> found_, found_all_, found_rail_;
+  BigVec<Stop> found_, found_all_, found_rail_;
   uint32_t rail_ask_ = 0;
   void merge_found();
   std::string search_wait_;

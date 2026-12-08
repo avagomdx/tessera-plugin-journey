@@ -24,15 +24,16 @@
 namespace esphome::journey_planner {
 
 struct Journey {
-  std::vector<Leg> legs;
+  Legs legs;
   uint32_t departs() const { return legs.empty() ? 0 : legs.front().at; }
   uint32_t arrives() const { return legs.empty() ? 0 : legs.back().end; }
 };
+using Journeys = BigVec<Journey>;
 
 // The legs of one answer back into journeys. A journey's legs follow each other in time; the next journey starts where
 // a leg leaves before the one before it, or from the same stop as the journey's first leg.
-inline std::vector<Journey> journeys_of(const std::vector<Leg> &legs) {
-  std::vector<Journey> out;
+inline Journeys journeys_of(const Legs &legs) {
+  Journeys out;
   for (const Leg &leg : legs) {
     const bool fresh = out.empty() || out.back().legs.empty() || leg.at < out.back().legs.back().at ||
                        leg.from == out.back().legs.front().from;
@@ -44,7 +45,7 @@ inline std::vector<Journey> journeys_of(const std::vector<Leg> &legs) {
 }
 
 // Journeys sorted by when they leave, without one that came twice.
-inline void sort_journeys(std::vector<Journey> &all) {
+inline void sort_journeys(Journeys &all) {
   std::stable_sort(all.begin(), all.end(), [](const Journey &a, const Journey &b) { return a.departs() < b.departs(); });
   all.erase(std::unique(all.begin(), all.end(),
                         [](const Journey &a, const Journey &b) {
@@ -98,8 +99,8 @@ class JourneyCache {
   // left out. For a time to arrive: those that arrive by then, and the first one after it when it is at most ten
   // minutes late.
   // `every`: also every journey that arrives late (the list); without it only the first late one, as the tile shows.
-  std::vector<Journey> journeys(const std::vector<Leg> &first, uint32_t now, bool every = false) const {
-    std::vector<Journey> all = journeys_of(first);
+  Journeys journeys(const Legs &first, uint32_t now, bool every = false) const {
+    Journeys all = journeys_of(first);
     for (const Slot &s : slots_)
       for (const Journey &j : s.journeys) all.push_back(j);
     if (now)
@@ -122,18 +123,18 @@ class JourneyCache {
 
   // The next ask, or false for none now. `first`: the first answer's legs (empty while it has not come, then nothing
   // is asked here). `now`: seconds since 1970; `now_ms`: the clock of the asks.
-  bool next(const std::vector<Leg> &first, uint32_t now, uint32_t now_ms, Ask *ask) {
+  bool next(const Legs &first, uint32_t now, uint32_t now_ms, Ask *ask) {
     if (flying_ && now_ms - flying_ms_ < 20000) return false;  // one at a time; an answer 20 s late is lost
     flying_ = 0;
     if (failed_ms_ && now_ms - failed_ms_ < 30000) return false;
-    const std::vector<Journey> base = journeys_of(first);
+    const Journeys base = journeys_of(first);
     if (base.empty() || !now) return false;
     drop_gone(now, now_ms);
     // A slot that holds only journeys of the first answer stays (it says its time was asked) but is not refreshed
     // (stale): the first answer is kept fresh elsewhere. Throwing it away would ask its time again and again.
 
     // What is there, and where it ends.
-    std::vector<Journey> all = base;
+    Journeys all = base;
     for (const Slot &s : slots_)
       for (const Journey &j : s.journeys) all.push_back(j);
     all.erase(std::remove_if(all.begin(), all.end(), [&](const Journey &j) { return j.departs() + 30 < now; }),
@@ -230,7 +231,7 @@ class JourneyCache {
   // An answer: true when it was this cache's. Its journeys take the place of those its ask had before. A failed one
   // keeps its place empty, so its time is not asked again for ten minutes (drop_gone), and the next ask waits half a
   // minute.
-  bool answered(uint32_t id, bool ok, const std::vector<Leg> &legs, uint32_t now_ms) {
+  bool answered(uint32_t id, bool ok, const Legs &legs, uint32_t now_ms) {
     if (!id || id != flying_) return false;
     flying_ = 0;
     changes_++;
@@ -255,7 +256,7 @@ class JourneyCache {
  private:
   struct Slot {
     Ask ask;
-    std::vector<Journey> journeys;  // none: the planner has nothing from (or by) that time
+    Journeys journeys;  // none: the planner has nothing from (or by) that time
     uint32_t fetched_ms = 0;
   };
 
@@ -273,7 +274,7 @@ class JourneyCache {
   // Asked before: what is missing is never asked twice; only a refresh asks again.
   bool known(const Ask &a) { return find(a) != nullptr; }
   // The slot whose first journey leaves soonest within `within` seconds and whose answer is older than it may be.
-  Slot *stale(uint32_t now, uint32_t now_ms, uint32_t within, const std::vector<Journey> &base) {
+  Slot *stale(uint32_t now, uint32_t now_ms, uint32_t within, const Journeys &base) {
     Slot *best = nullptr;
     for (Slot &s : slots_) {
       if (s.journeys.empty()) continue;
@@ -313,7 +314,7 @@ class JourneyCache {
 
   std::string key_;
   uint32_t changes_ = 0;
-  std::vector<Slot> slots_;
+  BigVec<Slot> slots_;
   Ask flying_ask_;
   uint32_t flying_ = 0, flying_ms_ = 0, failed_ms_ = 0;
   int late_asks_ = 0;
