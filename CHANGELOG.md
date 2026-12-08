@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1 - 2026-12-08
+- The list of journeys fills its page: six journeys, each a sixth of the height and the whole width, in two lines as on
+  the tile: the times large with the minutes until it leaves (within the hour) at the right, and under them the
+  vehicles as chips with their lines and how long the journey takes.
+
 ## 0.7.0 - 2026-12-08
 - The journeys are asked far less often, and never again for opening or closing the list or the steps. The plugin keeps
   the journeys of a route and time (up to three routes) and asks only for what is missing: three after the first for
