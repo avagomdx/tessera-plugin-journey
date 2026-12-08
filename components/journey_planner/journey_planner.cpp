@@ -410,6 +410,11 @@ void JourneyPlanner::pump() {
     if (now_ms - seen_ms_ > 5000 || now_ms - h.used_ms > 120000 || h.cache.flying() || !spend(false, true)) continue;
     Ask ask;
     if (!h.cache.next(h.first, now, now_ms, &ask)) continue;
+    // A time the planner would refuse (more than a day before now, or a year after): no ask, as if it failed.
+    if (!now || ask.time + 86400 < now || ask.time > now + 366 * 86400) {
+      h.cache.sent(0, now_ms);
+      continue;
+    }
     spend(false);
     JsonDocument request;
     request["ask"] = ask.kind == Ask::ARRIVE ? "fetch:trips_by" : "fetch:trips_later";
@@ -559,7 +564,7 @@ void JourneyPlanner::pump_ns(uint32_t now_ms) {
     else ns_prices_[ns_asked_] = WANTED;
     ns_ask_ = 0;
   }
-  if (ns_failed_ms_ && now_ms - ns_failed_ms_ < 30000) return;
+  if (ns_failed_ms_ && now_ms - ns_failed_ms_ < 10 * 60 * 1000) return;  // after a failure: ten minutes
   if (!spend(false, true)) return;
   JsonDocument request;
   for (auto &it : ns_codes_) {
@@ -627,9 +632,12 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
       ns_error_ = *why ? why : "?";
       // No key, NS not reachable, or a name NS does not take: ask again in half a minute at the earliest; the price
       // stays out meanwhile.
+      // A station asked again in ten minutes; a price that failed (NS answers some with an error) stays out until the
+      // screen starts again, so it is not asked over and over.
       ns_failed_ms_ = millis();
       if (ns_asked_station_) ns_codes_[ns_asked_] = "?";
-      else ns_prices_[ns_asked_] = WANTED;
+      else ns_prices_[ns_asked_] = PRICE_NONE;
+      version_++;
       return;
     }
     ns_failed_ms_ = 0;
@@ -645,7 +653,7 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
         const int cents = p["cents"] | -1;
         const std::string cls = p["class"] | "";
         const std::string discount = p["discount"] | "";
-        if (cents < 0 || (!cls.empty() && cls != "SECOND_CLASS")) continue;
+        if (cents < 0 || (!cls.empty() && cls != "SECOND_CLASS" && cls != "SECOND")) continue;
         if (discount.empty() || discount == "NONE" || discount == "NO_DISCOUNT") full = full < 0 ? cents : full;
         lowest = lowest < 0 ? cents : std::min(lowest, cents);
       }

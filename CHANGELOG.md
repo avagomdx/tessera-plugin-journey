@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 - 2026-12-09
+- NS prices from the v2 price: NS answers the v3 one with an error (HTTP 500) for the product Ns-App. A price NS
+  answers with an error is not asked again until the screen starts again; after any failed NS ask the next waits ten
+  minutes (it was half a minute, many asks an hour).
+- Fixed: with every journey of the first answer gone, the plugin asked the planner for the journeys after the year
+  1970, which it refuses (HTTP 400); it now asks from now. A failed ask is not repeated for ten minutes, and a time
+  the planner would refuse is not asked at all.
+
 ## 0.12.1 - 2026-12-09
 - The NS API key is taken without the spaces or line breaks pasted along with it.
 

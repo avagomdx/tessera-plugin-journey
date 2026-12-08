@@ -164,7 +164,9 @@ class JourneyCache {
       if (s.ask.kind == Ask::LEAVE) latest_leave = std::max(latest_leave, s.ask.time);
       else earliest_arrive = earliest_arrive ? std::min(earliest_arrive, s.ask.time) : s.ask.time;
     }
-    Ask next_leave{Ask::LEAVE, last_dep + 60};
+    // Never from before now: with every journey gone (a first answer that is old) the next ask starts at now, not at 0
+    // (the planner refuses a time outside its timetable).
+    Ask next_leave{Ask::LEAVE, std::max(last_dep, now) + 60};
     // Jump only past an answer that brought a journey there already; an empty one says there is nothing more.
     if (const Slot *s = find(next_leave); s && !s->journeys.empty()) next_leave.time = latest_leave + 600;
     const bool leave_open = next_leave.time <= last_dep + 3 * 3600 && !known(next_leave);
@@ -220,12 +222,15 @@ class JourneyCache {
   }
   uint32_t flying() const { return flying_; }
 
-  // An answer: true when it was this cache's. Its journeys take the place of those its ask had before.
+  // An answer: true when it was this cache's. Its journeys take the place of those its ask had before. A failed one
+  // keeps its place empty, so its time is not asked again for ten minutes (drop_gone), and the next ask waits half a
+  // minute.
   bool answered(uint32_t id, bool ok, const std::vector<Leg> &legs, uint32_t now_ms) {
     if (!id || id != flying_) return false;
     flying_ = 0;
     if (!ok) {
       failed_ms_ = now_ms;
+      if (!find(flying_ask_)) slots_.push_back({flying_ask_, {}, now_ms});
       return true;
     }
     failed_ms_ = 0;
