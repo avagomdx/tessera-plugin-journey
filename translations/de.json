@@ -5,7 +5,7 @@
   "screen": {
     "tile_name": "Verbindungen",
     "choose": "Wähle Start und Ziel",
-    "waiting": "Warte auf den Planer",
+    "waiting": "Warten",
     "failed": "Der Planer antwortet nicht",
     "none": "Keine Verbindungen gefunden",
     "old": "Diese Zeiten sind vielleicht veraltet",

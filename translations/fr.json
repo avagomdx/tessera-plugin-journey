@@ -5,7 +5,7 @@
   "screen": {
     "tile_name": "Trajets",
     "choose": "Choisissez le départ et l'arrivée",
-    "waiting": "En attente du planificateur",
+    "waiting": "Attente",
     "failed": "Le planificateur ne répond pas",
     "none": "Aucun trajet trouvé",
     "old": "Ces horaires peuvent être anciens",

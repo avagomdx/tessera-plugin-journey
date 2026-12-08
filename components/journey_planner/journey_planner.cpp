@@ -1579,6 +1579,7 @@ class TripCard : public tessera::Card {
       StepWords w;
       w.walk = T(plugin_, "walking");
       w.walk_to = T(plugin_, "walk_to");
+      w.waiting = T(plugin_, "waiting");
       w.towards = T(plugin_, "towards");
       w.track = T(plugin_, "track");
       w.bay = T(plugin_, "bay");
@@ -1601,7 +1602,9 @@ class TripCard : public tessera::Card {
         return tessera::fill(text.c_str(), name, value);
       };
       for (const ::esphome::journey_planner::Step &st : steps_of(found->legs, w)) {
-        const int kind = st.vehicle >= 0 ? static_cast<int>(vehicle_of(found->legs[st.vehicle].mode)) : -1;
+        const int kind = st.vehicle >= 0           ? static_cast<int>(vehicle_of(found->legs[st.vehicle].mode))
+                         : st.vehicle == WAIT_STEP ? WAIT_STEP
+                                                   : -1;
         steps_.push_back({st.at, st.text, st.quiet, kind, st.right, st.stop});
       }
       // The NS price of its trains, under the last stop.
@@ -1643,12 +1646,16 @@ class TripCard : public tessera::Card {
       // Two columns of icons, as a route planner app has them. A stop: the icon of what it is (a train for a station,
       // a bus for a bus stop) in its colour, a pin where the planner does not say, and its name beside it. A ride or a
       // walk one column further in: the icon of its vehicle, the line beside it; a transfer or a wait beside that.
-      const bool ride = s.vehicle >= 0, stop = !s.quiet && s.at;
+      // A wait stands where a ride does, with a grey clock.
+      const bool wait = s.vehicle == WAIT_STEP;
+      const bool ride = s.vehicle >= 0 || wait, stop = !s.quiet && s.at;
       std::string icon, letter;
       theme::Role colour = theme::MUTED;
       if (icons_ && (ride || stop)) {
         if (stop && s.stop.empty()) {
           icon = ui::icon(ICON_STOP);  // a stop the planner says nothing of: a pin
+        } else if (wait) {
+          icon = ui::icon(ICON_CLOCK);
         } else {
           const Vehicle v = ride ? static_cast<Vehicle>(s.vehicle) : vehicle_of(s.stop);
           icon = glyph_of(v);

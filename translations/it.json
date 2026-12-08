@@ -5,7 +5,7 @@
   "screen": {
     "tile_name": "Viaggi",
     "choose": "Scegli partenza e arrivo",
-    "waiting": "In attesa del pianificatore",
+    "waiting": "Attesa",
     "failed": "Il pianificatore non risponde",
     "none": "Nessun viaggio trovato",
     "old": "Questi orari potrebbero essere vecchi",

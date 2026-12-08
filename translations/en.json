@@ -5,7 +5,7 @@
   "screen": {
     "tile_name": "Journeys",
     "choose": "Choose where from and where to",
-    "waiting": "Waiting for the planner",
+    "waiting": "Wait",
     "failed": "The planner does not answer",
     "none": "No journeys found",
     "old": "These times may be old",

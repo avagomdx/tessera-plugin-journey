@@ -5,7 +5,7 @@
   "screen": {
     "tile_name": "Reizen",
     "choose": "Kies waarvandaan en waarheen",
-    "waiting": "Wachten op de planner",
+    "waiting": "Wachten",
     "failed": "De planner antwoordt niet",
     "none": "Geen reizen gevonden",
     "old": "Deze tijden kunnen oud zijn",

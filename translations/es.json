@@ -5,7 +5,7 @@
   "screen": {
     "tile_name": "Viajes",
     "choose": "Elige origen y destino",
-    "waiting": "Esperando al planificador",
+    "waiting": "Espera",
     "failed": "El planificador no responde",
     "none": "No se encontraron viajes",
     "old": "Estos horarios pueden estar desfasados",

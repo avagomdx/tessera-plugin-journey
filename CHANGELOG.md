@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0 - 2026-12-10
+- The steps as a route planner app lays them out: a walk is "Walk" with its minutes (the stop under it says where to);
+  a transfer is a walk and a wait of their own, the wait with a grey clock, each with its minutes at the right; a
+  stop's platform (or a bus's stop letter at a station) stands at the right of its line.
+
 ## 0.13.2 - 2026-12-10
 - A stop where a bus arrives or leaves has the bus's icon, also at a station (the planner gives a station's bus stop
   the train's kinds first, so "Amersfoort, Centraal Station" looked like the train station). The end of a walk keeps

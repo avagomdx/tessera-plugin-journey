@@ -85,7 +85,7 @@ static const Word WORDS[] = {
     {"transfers", {"1 transfer | {n} transfers", "1 overstap | {n} overstappen", "1 Umstieg | {n} Umstiege", "1 correspondance | {n} correspondances", "1 transbordo | {n} transbordos", "1 cambio | {n} cambi"}},
     {"type_more", {"Type two letters or more", "Typ twee letters of meer", "Mindestens zwei Buchstaben eingeben", "Tapez au moins deux lettres", "Escribe dos letras o más", "Scrivi almeno due lettere"}},
     {"wait", {"Wait {t}", "Wacht {t}", "Warten {t}", "Attente {t}", "Espera {t}", "Attesa {t}"}},
-    {"waiting", {"Waiting for the planner", "Wachten op de planner", "Warte auf den Planer", "En attente du planificateur", "Esperando al planificador", "In attesa del pianificatore"}},
+    {"waiting", {"Wait", "Wachten", "Warten", "Attente", "Espera", "Attesa"}},
     {"walk_to", {"Walk to {stop}", "Lopen naar {stop}", "Fußweg nach {stop}", "À pied jusqu'à {stop}", "A pie hasta {stop}", "A piedi fino a {stop}"}},
     {"walking", {"Walk", "Lopen", "Fußweg", "À pied", "A pie", "A piedi"}},
     {"weekdays", {"Sun|Mon|Tue|Wed|Thu|Fri|Sat", "zo|ma|di|wo|do|vr|za", "So|Mo|Di|Mi|Do|Fr|Sa", "dim|lun|mar|mer|jeu|ven|sam", "dom|lun|mar|mié|jue|vie|sáb", "dom|lun|mar|mer|gio|ven|sab"}},

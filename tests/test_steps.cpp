@@ -24,6 +24,7 @@ int main(int argc, char **argv) {
   StepWords w;
   w.walk = "Lopen";
   w.walk_to = "Lopen naar {stop}";
+  w.waiting = "Wachten";
   w.towards = "{line} richting {head}";
   w.track = "spoor {track}";
   w.bay = "halte {track}";
@@ -72,8 +73,8 @@ int main(int argc, char **argv) {
     for (const auto &part : rail_parts(legs)) printf(" [%s -> %s]", part.first.c_str(), part.second.c_str());
     printf("\n");
     for (const Step &s : steps_of(legs, w))
-      printf("%6s %-14s %s%s%s\n", s.at ? w.clock(s.at).c_str() : "", s.stop.empty() ? "" : ("[" + s.stop + "]").c_str(),
-             s.quiet ? "    " : "", s.text.c_str(),
+      printf("%6s %-14s %s%s%s%s\n", s.at ? w.clock(s.at).c_str() : "", s.stop.empty() ? "" : ("[" + s.stop + "]").c_str(),
+             s.quiet ? "    " : "", s.vehicle == WAIT_STEP ? "(clock) " : s.vehicle >= 0 ? (legs[s.vehicle].walk() ? "(walk) " : "(ride) ") : "", s.text.c_str(),
              s.right.empty() ? "" : ("   [" + s.right + "]").c_str());
   }
 }

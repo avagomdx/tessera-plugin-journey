@@ -65,7 +65,8 @@ inline bool only_rail(const std::vector<Leg> &legs) {
 // The words and formats the steps need, from the plugin (its translations, the screen's clock).
 struct StepWords {
   std::string walk;          // "Walk"
-  std::string walk_to;       // "Walk to {stop}"
+  std::string walk_to;       // "Walk to {stop}" (no longer shown: the stop under it says where)
+  std::string waiting;       // "Wait"
   std::string towards;       // "{line} towards {head}"
   std::string track;         // "platform {track}" (a train's)
   std::string bay;           // "stop {track}" (a bus's or a tram's letter or number at a station)
@@ -91,20 +92,25 @@ struct Step {
   std::string stop;      // a stop: what kind it is (BUS, RAIL, ...), for its icon; "" for a stop of no known kind
 };
 
+// A step that is waiting, shown with a grey clock as a ride is with its vehicle.
+static constexpr int WAIT_STEP = -2;
+
 inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords &w) {
   std::vector<Step> out;
-  // The steps: every leg but the walks of a transfer.
+  // The steps: every leg but the walks of a transfer (they come as a walk of their own between the two rides).
   std::vector<size_t> parts;
   for (size_t i = 0; i < legs.size(); i++)
     if (!transfer_walk(legs, i)) parts.push_back(i);
 
-  // A train's platform is a platform; a bus's at a station is a stop of its own (a letter, a number).
+  // A train's platform is a platform; a bus's at a station is a stop of its own (a letter, a number). Both stand at the
+  // right of the stop's line.
   auto rail = [](const Leg &leg) {
     return leg.mode.find("RAIL") != std::string::npos || leg.mode == "SUBWAY" || leg.mode == "METRO";
   };
-  auto with_track = [&](const std::string &stop, const std::string &track, const Leg &leg) {
-    return track.empty() ? stop : stop + "  " + w.fill(rail(leg) ? w.track : w.bay, "track", track);
+  auto track_of = [&](const std::string &track, const Leg &leg) {
+    return track.empty() ? std::string() : w.fill(rail(leg) ? w.track : w.bay, "track", track);
   };
+  auto duration_of = [&](uint32_t from, uint32_t to) { return w.duration(to > from ? to - from : 0); };
 
   // What kind a stop is: the vehicle that leaves or arrives there (a bus stop at a station is the bus's, though the
   // planner gives the station's kinds first); for the end of a walk what the planner says the stop is.
@@ -114,50 +120,35 @@ inline std::vector<Step> steps_of(const std::vector<Leg> &legs, const StepWords 
   for (size_t p = 0; p < parts.size(); p++) {
     const Leg &leg = legs[parts[p]];
     const Leg *before = p ? &legs[parts[p - 1]] : nullptr;
-    // Where it leaves. After another step at the same stop: only the platform, or nothing; elsewhere the stop.
-    if (!before) {
-      out.push_back({leg.at, with_track(leg.from, leg.track, leg), false, -1, "", kind_from(leg)});
-    } else if (leg.from == before->to) {
-      if (!leg.track.empty() && leg.track != before->end_track)
-        out.push_back({leg.at, w.fill(rail(leg) ? w.depart_track : w.depart_bay, "track", leg.track), false, -1, "",
-                       kind_from(leg)});
-      else if (leg.at >= before->end + 60)
-        out.push_back({leg.at, leg.from, false, -1, "", kind_from(leg)});
-    } else {
-      out.push_back({leg.at, with_track(leg.from, leg.track, leg), false, -1, "", kind_from(leg)});
-    }
-    // The ride or the walk, and how long it takes.
-    // "82 towards Amersfoort CS", "Walk to Doorn, Centrum": where it heads, said as such (a dash read as a stop).
+    // Where it leaves, with its platform at the right. After another step at the same stop: again only for another
+    // platform, or after a wait; else not said twice.
+    const bool same = before && leg.from == before->to;
+    if (!same || (!leg.track.empty() && leg.track != before->end_track) || leg.at >= before->end + 60)
+      out.push_back({leg.at, leg.from, false, -1, track_of(leg.track, leg), kind_from(leg)});
+    // The ride ("82 towards Amersfoort CS") or the walk ("Walk"), and how long it takes at the right.
     std::string ride = leg.walk() ? w.walk : w.name(leg);
-    if (leg.walk()) {
-      if (!leg.to.empty()) ride = w.fill(w.walk_to, "stop", leg.to);
-    } else if (!leg.head.empty()) {
+    if (!leg.walk() && !leg.head.empty()) {
       ride = w.fill(w.towards, "line", ride);
       ride = w.fill(ride, "head", leg.head);
     }
-    out.push_back({0, ride, true, static_cast<int>(parts[p]), w.duration(leg.end > leg.at ? leg.end - leg.at : 0)});
-    // Where it arrives, with its platform.
-    out.push_back({leg.end, with_track(leg.to, leg.end_track, leg), false, -1, "", kind_to(leg)});
-    // Between this step and the next: a transfer between two rides (its walk and its wait together), else a wait.
+    out.push_back({0, ride, true, static_cast<int>(parts[p]), duration_of(leg.at, leg.end)});
+    // Where it arrives, with its platform at the right.
+    out.push_back({leg.end, leg.to, false, -1, track_of(leg.end_track, leg), kind_to(leg)});
+    // Between this step and the next: the walk of a transfer as a walk ("Walk", 4 min), the rest of the time as a
+    // wait ("Wait", 4 min), each a step of its own.
     if (p + 1 < parts.size()) {
       const Leg &next = legs[parts[p + 1]];
       const uint32_t gap = next.at > leg.end ? next.at - leg.end : 0;
-      const bool rides = !leg.walk() && !next.walk();
-      // The walk of the transfer (the legs between the two rides), and the rest of the time between them is waiting.
       uint32_t walked = 0;
-      for (size_t i = parts[p] + 1; i < parts[p + 1]; i++) walked += legs[i].end > legs[i].at ? legs[i].end - legs[i].at : 0;
+      int walk_leg = -1;
+      for (size_t i = parts[p] + 1; i < parts[p + 1]; i++) {
+        walked += legs[i].end > legs[i].at ? legs[i].end - legs[i].at : 0;
+        if (walk_leg < 0) walk_leg = static_cast<int>(i);
+      }
       walked = std::min(walked, gap);
       const uint32_t waited = gap - walked;
-      // A walk and a wait: two lines, the walk first ("Transfer: 2 min walk", then "Wait 4 min").
-      if (rides && walked >= 60 && waited >= 60) {
-        out.push_back({0, w.fill(w.transfer_walk, "walk", w.duration(walked)), true});
-        out.push_back({0, w.fill(w.wait, "t", w.duration(waited)), true});
-      } else if (rides && walked >= 60)
-        out.push_back({0, w.fill(w.transfer_walk, "walk", w.duration(walked)), true});
-      else if (rides && waited >= 60)
-        out.push_back({0, w.fill(w.transfer_wait, "wait", w.duration(waited)), true});
-      else if (gap >= 60)
-        out.push_back({0, w.fill(w.wait, "t", w.duration(gap)), true});
+      if (walk_leg >= 0 && walked >= 60) out.push_back({0, w.walk, true, walk_leg, w.duration(walked)});
+      if (waited >= 60) out.push_back({0, w.waiting, true, WAIT_STEP, w.duration(waited)});
     }
   }
   return out;
