@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1 - 2026-12-09
+- Tessera asks every input before it adds a plugin, so the NS API key cannot stay empty: without a key, type a dash
+  (-). NS is asked only with Show NS prices on.
+
 ## 0.10.0 - 2026-12-08
 - Train prices from NS, with the tile's new option Show NS prices and the plugin's NS API key (optional): the price of
   a journey's train parts (second class, one way, full fare) beside its duration in the list and on a wide tile, and

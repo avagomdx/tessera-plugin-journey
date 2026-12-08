@@ -94,7 +94,7 @@
     "lang_es": "Español",
     "lang_it": "Italiano",
     "ns_key": "NS API-sleutel",
-    "ns_key_hint": "Optioneel, voor treinprijzen: de primary key van het product Ns-App op apiportal.ns.nl. Blijft in de app, nooit op het scherm.",
+    "ns_key_hint": "Voor treinprijzen: de primary key van het product Ns-App op apiportal.ns.nl. Blijft in de app, nooit op het scherm. Geen sleutel? Vul een streepje (-) in: dan blijven de prijzen uit.",
     "ns_prices": "NS-prijzen tonen",
     "ns_prices_hint": "De prijs van het treindeel van elke reis (2e klas, enkele reis, vol tarief), van NS. Werkt met de NS API-sleutel van de plugin."
   }

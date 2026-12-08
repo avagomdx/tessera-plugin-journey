@@ -94,7 +94,7 @@
     "lang_es": "Español",
     "lang_it": "Italiano",
     "ns_key": "NS-API-Schlüssel",
-    "ns_key_hint": "Optional, für Zugpreise: der Primary Key des Produkts Ns-App auf apiportal.ns.nl. Bleibt in der App, nie auf dem Bildschirm.",
+    "ns_key_hint": "Für Zugpreise: der Primary Key des Produkts Ns-App auf apiportal.ns.nl, bleibt in der App, nie auf dem Bildschirm. Kein Schlüssel? Einen Strich (-) eingeben: dann keine Preise.",
     "ns_prices": "NS-Preise zeigen",
     "ns_prices_hint": "Der Preis des Zuganteils jeder Verbindung (2. Klasse, einfache Fahrt, voller Tarif), von NS. Braucht den NS-API-Schlüssel des Plugins."
   }

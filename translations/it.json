@@ -94,7 +94,7 @@
     "lang_es": "Español",
     "lang_it": "Italiano",
     "ns_key": "Chiave API NS",
-    "ns_key_hint": "Facoltativa, per i prezzi dei treni: la chiave principale del prodotto Ns-App su apiportal.ns.nl. Resta nell'app, mai sullo schermo.",
+    "ns_key_hint": "Per i prezzi dei treni: la chiave principale del prodotto Ns-App su apiportal.ns.nl, tenuta nell'app, mai sullo schermo. Nessuna chiave? Scrivi un trattino (-): niente prezzi.",
     "ns_prices": "Mostra prezzi NS",
     "ns_prices_hint": "Il prezzo della parte in treno di ogni viaggio (2ª classe, sola andata, tariffa piena), da NS. Serve la chiave API NS del plugin."
   }

@@ -79,7 +79,8 @@ run `python3 tools/build_words.py` and commit `components/journey_planner/words.
 The price of the train part of each journey: second class, one way, full fare, as NS gives it. Optional:
 
 1. Make an account at apiportal.ns.nl and subscribe to the free product **Ns-App**; copy its primary key.
-2. In Tessera, fill in **NS API key** for this plugin (the app keeps it; it never reaches the screen).
+2. In Tessera, fill in **NS API key** for this plugin (the app keeps it; it never reaches the screen). Tessera asks
+   for it when the plugin is added; without a key, type a dash (-) there and leave Show NS prices off.
 3. Turn on **Show NS prices** in the tile's options.
 
 The price then stands beside the duration in the list (and on a wide tile), and under the steps. A journey with a bus
