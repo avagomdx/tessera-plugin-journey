@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.1 - 2026-12-10
+- The list's keys are small and in a narrow column of their own: a chevron for a page up or down, a blue arrow for
+  Earlier and Later. Every journey is as wide, the first and the last too.
+- The clock stands before the duration, the price before the clock on its own ("€ 16,20 train   🕒 1h 36m"), in the
+  list and on a wide tile.
+
 ## 0.14.0 - 2026-12-10
 - The steps as a route planner app lays them out: a walk is "Walk" with its minutes (the stop under it says where to);
   a transfer is a walk and a wait of their own, the wait with a grey clock, each with its minutes at the right; a

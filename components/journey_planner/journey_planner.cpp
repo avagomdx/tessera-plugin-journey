@@ -77,7 +77,8 @@ static std::string duration_text(const tessera::Plugin *plugin, uint32_t seconds
 // Icons of Tessera's set.
 static constexpr uint32_t ICON_BUS = 0xF00E7, ICON_TRAIN = 0xF052C, ICON_ARROW = 0xF0054, ICON_CLOCK = 0xF0150,
                           ICON_NEXT = 0xF0142, ICON_WALK = 0xF0583, ICON_RUN = 0xF070E, ICON_STOP = 0xF034E,
-                          ICON_TRAM = 0xF052D, ICON_METRO = 0xF04DF, ICON_FERRY = 0xF0213;
+                          ICON_TRAM = 0xF052D, ICON_METRO = 0xF04DF, ICON_FERRY = 0xF0213,
+                          ICON_CHEVRON_UP = 0xF0143, ICON_CHEVRON_DOWN = 0xF0140, ICON_UP = 0xF005D, ICON_DOWN = 0xF0045;
 
 // The kinds of vehicle the tile tells apart, each with its icon and colour: a bus in amber, a train in blue, a tram and a
 // metro in purple, a ferry in a softer blue, and a walk in green. The colours are the same in light and dark.
@@ -821,6 +822,7 @@ class JourneysTile : public tessera::Tile {
       r.more = ui::label(c.parent, Font::BODY, theme::MUTED);
       r.clock = ui::label(c.parent, Font::ICON_SMALL, theme::MUTED);
       ui::set_text(r.clock, icons_ ? ui::icon(ICON_CLOCK) : "");
+      r.price = ui::label(c.parent, Font::BODY, theme::MUTED);
       r.duration = ui::label(c.parent, Font::BODY, theme::MUTED);
       r.line = ui::block(c.parent, theme::LINE);
       lv_obj_set_style_radius(r.line, 0, 0);
@@ -922,7 +924,8 @@ class JourneysTile : public tessera::Tile {
   struct Row {
     int y = 0;
     bool first = false;
-    lv_obj_t *depart{}, *arrow{}, *arrive{}, *late{}, *badge{}, *badge_text{}, *more{}, *clock{}, *duration{}, *line{};
+    lv_obj_t *depart{}, *arrow{}, *arrive{}, *late{}, *badge{}, *badge_text{}, *more{}, *clock{}, *duration{}, *price{},
+        *line{};
     lv_obj_t *next[MAX_CHIPS - 1]{};
     Chip chips[MAX_CHIPS];
   };
@@ -971,7 +974,7 @@ class JourneysTile : public tessera::Tile {
 
   void paint_row(Row &r, const Journey *j, uint32_t now, bool first, bool line_under) {
     const bool show = j != nullptr;
-    for (lv_obj_t *o : {r.depart, r.arrow, r.arrive, r.late, r.badge, r.badge_text, r.more, r.clock, r.duration})
+    for (lv_obj_t *o : {r.depart, r.arrow, r.arrive, r.late, r.badge, r.badge_text, r.more, r.clock, r.duration, r.price})
       shown(o, show);
     shown(r.line, show && line_under);
     for (int k = 0; k < MAX_CHIPS; k++) {
@@ -1030,8 +1033,7 @@ class JourneysTile : public tessera::Tile {
     const bool dur_shown = show_dur_ && !single_;
     // With the option NS prices, on a tile wide enough: the price before the duration.
     const std::string price = dur_shown && width_ >= ui::px(380) ? plugin_->price_text(*j) : "";
-    const std::string dur =
-        dur_shown ? (price.empty() ? "" : price + "  ·  ") + duration_text(plugin_, j->arrives() - j->departs()) : "";
+    const std::string dur = dur_shown ? duration_text(plugin_, j->arrives() - j->departs()) : "";
     const int dw = dur_shown ? ui::text_width(dur, Font::BODY) + ui::px(2) : 0;
     const int cw = icons_ && dur_shown ? ui::text_width(ui::icon(ICON_CLOCK), Font::ICON_SMALL) : 0;
     const int dx = width_ - dw;
@@ -1040,7 +1042,14 @@ class JourneysTile : public tessera::Tile {
     place(r.duration, dur, Font::BODY, dx, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
     place(r.clock, cw ? ui::icon(ICON_CLOCK) : "", Font::ICON_SMALL, dx - cw - ui::px(4),
           y2 + (chip_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
-    const int limit = single_ ? width_ - (until.empty() ? 0 : bw + ui::px(10)) : dur_shown ? dx - cw - ui::px(12) : width_;
+    // The price before the clock, on its own.
+    const int pw = price.empty() ? 0 : ui::text_width(price, Font::BODY) + ui::px(2);
+    shown(r.price, pw > 0);
+    place(r.price, price, Font::BODY, dx - cw - ui::px(14) - pw, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
+    ui::set_color(r.price, theme::MUTED);
+    const int limit = single_ ? width_ - (until.empty() ? 0 : bw + ui::px(10))
+                      : dur_shown ? dx - cw - ui::px(12) - (pw ? pw + ui::px(10) : 0)
+                                  : width_;
 
     // The chips: every ride, and a walk as its icon alone; the walks of a transfer are left out (steps.h).
     std::vector<const Leg *> chips;
@@ -1146,10 +1155,10 @@ class ListCard : public tessera::Card, public Lit {
     count_ = std::max(1, std::min(PER_PAGE, h_ / (ui::line_height(Font::BODY_LARGE) + ui::line_height(Font::ICON_SMALL))));
     row_h_ = h_ / count_;
     key_ = std::max(ui::mm(9), std::min(row_h_, ui::mm(12)));
-    // The keys at the right: a page up and down, or Earlier and Later at the ends; as wide as the longer word.
-    key_w_ = std::max(key_, std::max(ui::text_width(T(plugin_, "earlier"), Font::BODY),
-                                     ui::text_width(T(plugin_, "later"), Font::BODY)) + ui::px(16));
-    room_ = w_ - key_w_ - ui::px(8);
+    // The keys at the right, in a narrow column every row leaves free: a page up and down (a chevron), or Earlier
+    // and Later at the ends (an arrow in the screen's blue).
+    key_w_ = ui::line_height(Font::ICON_SMALL) + ui::px(14);
+    room_ = w_ - key_w_ - ui::px(6);
     chip_h_ = ui::line_height(Font::ICON_SMALL);
     // The times as large as two lines leave room for.
     times_font_ = Font::BODY_LARGE;
@@ -1171,6 +1180,7 @@ class ListCard : public tessera::Card, public Lit {
       lv_obj_set_style_text_align(r.badge_text, LV_TEXT_ALIGN_CENTER, 0);
       r.clock = ui::label(c.parent, Font::ICON_SMALL, theme::MUTED);
       ui::set_text(r.clock, icons_ ? ui::icon(ICON_CLOCK) : "");
+      r.price = ui::label(c.parent, Font::BODY, theme::MUTED);
       r.duration = ui::label(c.parent, Font::BODY, theme::MUTED);
       for (int k = 0; k < MAX_MARKS; k++) {
         r.chips[k] = ui::block(c.parent, theme::RAISED);
@@ -1194,9 +1204,10 @@ class ListCard : public tessera::Card, public Lit {
     lv_obj_set_pos(down_, w_ - key_w_, h_ - key_);
     lv_obj_set_style_radius(up_, ui::px(12), 0);
     lv_obj_set_style_radius(down_, ui::px(12), 0);
-    up_label_ = ui::label(c.parent, Font::TITLE, theme::INK);
-    down_label_ = ui::label(c.parent, Font::TITLE, theme::INK);
-    arrows_ = ui::covers("▲▼", Font::TITLE);
+    up_label_ = ui::label(c.parent, Font::ICON_SMALL, theme::INK);
+    down_label_ = ui::label(c.parent, Font::ICON_SMALL, theme::INK);
+    arrows_ = ui::covers(ui::icon(ICON_CHEVRON_UP) + ui::icon(ICON_CHEVRON_DOWN) + ui::icon(ICON_UP) + ui::icon(ICON_DOWN),
+                         Font::ICON_SMALL);
     for (lv_obj_t *label : {up_label_, down_label_}) lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     note_ = ui::label(c.parent, Font::BODY_LARGE, theme::MUTED);
     lv_obj_set_pos(note_, ui::px(8), (row_h_ - ui::line_height(Font::BODY_LARGE)) / 2);
@@ -1261,20 +1272,21 @@ class ListCard : public tessera::Card, public Lit {
   }
 
   // A key at the right: a page up or down (an arrow), or a word at the end of the list (Earlier, Later); hidden for none.
-  void key(lv_obj_t *block, lv_obj_t *label, int y, const char *arrow, const char *word) {
-    const bool show = arrow || word;
+  // A key at the right: a page (a chevron) or the end of the list (an arrow in blue: Earlier, Later); hidden for none.
+  void key(lv_obj_t *block, lv_obj_t *label, int y, uint32_t page_icon, uint32_t end_icon, const char *fallback) {
+    const bool show = page_icon || end_icon;
     shown(block, show);
     shown(label, show);
     if (!show) return;
-    const Font f = arrow ? Font::TITLE : Font::BODY;
+    const Font f = arrows_ ? Font::ICON_SMALL : Font::TITLE;
     ui::set_font(label, f);
-    ui::set_text(label, arrow ? arrow : word);
-    ui::set_color(label, arrow ? theme::INK : theme::ACCENT);
+    ui::set_text(label, arrows_ ? ui::icon(page_icon ? page_icon : end_icon) : std::string(fallback));
+    ui::set_color(label, page_icon ? theme::INK : theme::ACCENT);
     lv_obj_set_size(label, key_w_, ui::line_height(f));
     lv_obj_set_pos(label, w_ - key_w_, y + (key_ - ui::line_height(f)) / 2);
   }
   struct Row {
-    lv_obj_t *fill{}, *times{}, *badge{}, *badge_text{}, *clock{}, *duration{}, *more{}, *line{};
+    lv_obj_t *fill{}, *times{}, *badge{}, *badge_text{}, *clock{}, *duration{}, *price{}, *more{}, *line{};
     lv_obj_t *chips[MAX_MARKS] = {}, *icons[MAX_MARKS] = {}, *names[MAX_MARKS] = {}, *next[MAX_MARKS] = {};
     Sign signs[MAX_MARKS];
   };
@@ -1326,13 +1338,8 @@ class ListCard : public tessera::Card, public Lit {
         shown(r.badge_text, false);
         continue;
       }
-      // The whole width, but for a row beside a key (the first under Earlier or a page up, the last beside Later or a
-      // page down).
-      const bool up_key = page_ > 0 || earlier();
-      const bool down_key = page_ + 1 < pages() || (plugin_->wanted() < MOST && !shown_.empty());
-      const int y0 = i * row_h_;
-      const bool beside = (up_key && y0 < key_) || (down_key && y0 + row_h_ > h_ - key_);
-      const int row_w = beside ? room_ : w_;
+      // Every row as wide: the narrow column of keys at the right stays free.
+      const int row_w = room_;
       lv_obj_set_width(r.fill, row_w);
       lv_obj_set_width(r.line, row_w - ui::px(16));
       const int pad = ui::px(10), right = row_w - pad;
@@ -1365,8 +1372,9 @@ class ListCard : public tessera::Card, public Lit {
       }
       // Line two: how long it takes at the right (after the NS price, with the option on), the vehicles as chips from
       // the left.
+      // The clock with the duration at the right; the price before them, on its own ("€ 16,20 train").
       const std::string price = plugin_->price_text(*j);
-      const std::string dur = (price.empty() ? "" : price + "  ·  ") + duration_text(plugin_, j->arrives() - j->departs());
+      const std::string dur = duration_text(plugin_, j->arrives() - j->departs());
       const int dw = ui::text_width(dur, Font::BODY) + ui::px(2);
       const int cw = icons_ ? ui::text_width(ui::icon(ICON_CLOCK), Font::ICON_SMALL) : 0;
       ui::set_text(r.duration, dur);
@@ -1376,7 +1384,13 @@ class ListCard : public tessera::Card, public Lit {
       lv_obj_set_size(r.clock, cw + ui::px(2), chip_h_);
       lv_obj_set_pos(r.clock, right - dw - cw - ui::px(4), y2);
       ui::set_color(r.clock, theme::MUTED);
-      const int limit = right - dw - cw - ui::px(16);
+      const int pw = price.empty() ? 0 : ui::text_width(price, Font::BODY) + ui::px(2);
+      shown(r.price, pw > 0);
+      ui::set_text(r.price, price);
+      ui::set_color(r.price, theme::MUTED);
+      lv_obj_set_size(r.price, std::max(1, pw), ui::line_height(Font::BODY));
+      lv_obj_set_pos(r.price, right - dw - cw - ui::px(14) - pw, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
+      const int limit = right - dw - cw - ui::px(16) - (pw ? pw + ui::px(10) : 0);
       std::vector<const Leg *> marks;
       for (size_t l = 0; l < j->legs.size(); l++)
         if (!transfer_walk(j->legs, l)) marks.push_back(&j->legs[l]);
@@ -1434,9 +1448,9 @@ class ListCard : public tessera::Card, public Lit {
     }
     // Up a page, or Earlier on the first; down a page, or Later on the last.
     const bool up = page_ > 0, down = page_ + 1 < pages();
-    key(up_, up_label_, 0, up ? (arrows_ ? "▲" : "^") : nullptr, !up && earlier() ? T(plugin_, "earlier") : nullptr);
-    key(down_, down_label_, h_ - key_, down ? (arrows_ ? "▼" : "v") : nullptr,
-        !down && plugin_->wanted() < MOST && !shown_.empty() ? T(plugin_, "later") : nullptr);
+    key(up_, up_label_, 0, up ? ICON_CHEVRON_UP : 0, !up && earlier() ? ICON_UP : 0, "^");
+    key(down_, down_label_, h_ - key_, down ? ICON_CHEVRON_DOWN : 0,
+        !down && plugin_->wanted() < MOST && !shown_.empty() ? ICON_DOWN : 0, "v");
   }
 
   JourneyPlanner *plugin_;
@@ -1710,7 +1724,7 @@ class TripCard : public tessera::Card {
 // day with keys back and forward, the time with keys of an hour and a quarter, "Now" and "Done". Back goes from the
 // search or the picker to the route, then closes.
 
-static constexpr uint32_t ICON_FROM = 0xF07D9, ICON_TO = 0xF034E, ICON_UP = 0xF005D, ICON_DOWN = 0xF0045,
+static constexpr uint32_t ICON_FROM = 0xF07D9, ICON_TO = 0xF034E,
                           ICON_LEFT = 0xF0141, ICON_PLUS = 0xF0415, ICON_MINUS = 0xF0374;
 
 class RouteCard : public tessera::Card, public Lit {
