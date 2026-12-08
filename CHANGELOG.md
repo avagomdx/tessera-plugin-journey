@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0 - 2026-12-10
+- The list and the steps in the tile's style. The list draws each journey with the very row the tile uses (one
+  component, `JourneyRow`, for both): the times large, the minutes until it leaves in a badge (filled for the first),
+  the vehicles as darker islands with their icon, how long it takes, hairlines between the journeys, on a panel of the
+  tile's colour. The steps sit on the same panel; every ride, walk and wait has its icon in such an island, so a step
+  and a stop are told apart at a glance. The time stays at the top right, the scroll bar at the right.
+- New screenshots and store picture.
 ## 0.17.0 - 2026-12-10
 - One queue for everything the plugin asks (`outbox.h`): the journeys, more journeys per route, a search and NS. It
   alone sends, urgent first and within the app's 20 asks a minute, and gives every answer back with the ask it

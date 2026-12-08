@@ -839,6 +839,270 @@ Snapshot JourneyPlanner::journeys(const Legs &first, const Route &route, bool ev
   return h->made[k];
 }
 
+// ---- One journey as the tile draws it ----
+//
+// The tile and the list draw a journey with this one row, so they look alike:
+//
+//   17:47 ➜ 19:11  +2                              [ 16 min ]
+//   (walk) › (bus 82) › (train Intercity)        (clock) 1h 24m
+//
+// the times large, a badge with the minutes until it leaves (filled for the first), the vehicles as darker islands
+// with their icon, and how long the journey takes. Drawn on the tile's card colour (CARD); the islands RAISED.
+struct RowLook {
+  Font times = Font::TITLE;
+  bool single = false;    // the vehicles beside the times (a wide, low tile) instead of under them
+  bool names = true;      // the lines' names in the islands (else the icons alone)
+  bool duration = true;   // how long it takes, at the right
+  bool price = false;     // the NS price before it (only where it fits after the vehicles)
+  bool icons = true;      // the screen has the icons
+  bool late = true;       // "+2" for a delay
+  int gap = 4, pad = 5, line_gap = 4, chip_h = 20, row_h = 60;
+
+  // Roomy, or compact: less air between and inside the journeys, and chips just as high as their icon; on two lines
+  // (the vehicles under the times) or one (`one_line`: beside them).
+  void layout(Font t, bool compact, bool one_line) {
+    times = t;
+    single = one_line;
+    gap = ui::px(compact ? 3 : (ui::large() ? 7 : 4));
+    pad = ui::px(compact ? 6 : (ui::large() ? 7 : 5));
+    line_gap = ui::px(compact ? 1 : 4);
+    chip_h = std::max(ui::line_height(Font::ICON_SMALL), ui::line_height(Font::BODY)) + ui::px(compact ? 0 : 4);
+    row_h = single ? std::max(ui::line_height(times), chip_h) + 2 * gap + 1
+                   : ui::line_height(times) + line_gap + chip_h + 2 * gap + 1;
+  }
+  // The height of what a row shows (the rest of row_h is air above and under it).
+  int content_h() const {
+    const int th = ui::line_height(times);
+    return single ? std::max(th, chip_h) : th + line_gap + chip_h;
+  }
+};
+
+class JourneyRow {
+ public:
+  static constexpr int MAX_CHIPS = 3;
+
+  void create(lv_obj_t *parent, const RowLook &look) {
+    depart_ = ui::label(parent, look.times, theme::INK);
+    arrow_ = ui::label(parent, look.icons ? Font::ICON_SMALL : look.times, theme::MUTED);
+    ui::set_text(arrow_, look.icons ? ui::icon(ICON_ARROW) : "-");
+    arrive_ = ui::label(parent, look.times, theme::INK);
+    late_ = ui::label(parent, Font::BODY, theme::MUTED);
+    badge_ = ui::block(parent, theme::ACCENT);
+    badge_text_ = ui::label(parent, Font::BODY, theme::ON_ACCENT);
+    lv_obj_set_style_text_align(badge_text_, LV_TEXT_ALIGN_CENTER, 0);
+    for (int k = 0; k < MAX_CHIPS; k++) {
+      Chip &ch = chips_[k];
+      ch.block = ui::block(parent, theme::RAISED);
+      ch.icon = ui::label(parent, Font::ICON_SMALL, theme::MARK_BLUE);
+      ch.sign.create(parent);
+      ch.text = ui::label(parent, Font::BODY, theme::INK);
+      if (k + 1 < MAX_CHIPS) {
+        next_[k] = ui::label(parent, Font::ICON_SMALL, theme::SUBTLE);
+        ui::set_text(next_[k], look.icons ? ui::icon(ICON_NEXT) : ">");
+      }
+    }
+    more_ = ui::label(parent, Font::BODY, theme::MUTED);
+    clock_ = ui::label(parent, Font::ICON_SMALL, theme::MUTED);
+    ui::set_text(clock_, look.icons ? ui::icon(ICON_CLOCK) : "");
+    price_ = ui::label(parent, Font::BODY, theme::MUTED);
+    duration_ = ui::label(parent, Font::BODY, theme::MUTED);
+    line_ = ui::block(parent, theme::LINE);
+    lv_obj_set_style_radius(line_, 0, 0);
+  }
+
+  void theme() {
+    ui::set_color(depart_, theme::INK);
+    ui::set_color(arrive_, theme::INK);
+    ui::set_color(arrow_, theme::MUTED);
+    ui::set_color(clock_, theme::MUTED);
+    ui::set_color(duration_, theme::MUTED);
+    ui::set_color(more_, theme::MUTED);
+    ui::set_fill(line_, Tone::NORMAL, theme::LINE);
+    for (int k = 0; k < MAX_CHIPS; k++) {
+      ui::set_fill(chips_[k].block, Tone::NORMAL, theme::RAISED);
+      ui::set_color(chips_[k].text, theme::INK);
+      if (k + 1 < MAX_CHIPS) ui::set_color(next_[k], theme::SUBTLE);
+    }
+    painted_ = false;  // paint the badge again
+  }
+
+  // "16 min", "now", or nothing an hour or more away (the time is at the left).
+  static std::string until_text(const JourneyPlanner *plugin, uint32_t at, uint32_t now) {
+    if (!now) return "";
+    if (at <= now + 59) return T(plugin, "now");
+    const uint32_t minutes = (at - now) / 60;
+    if (minutes > 60) return "";
+    return tessera::format(T(plugin, "minutes"), static_cast<long>(minutes));
+  }
+
+  // Draws journey `j` (none: hidden) in the box at (x0, y), `w` wide, with what it shows at the top of the box (the
+  // caller shares out the air); a hairline under it with `line_under`, `line_y` below y.
+  void paint(JourneyPlanner *plugin, const RowLook &look, const Journey *j, uint32_t now, bool first,
+             bool line_under, int x0, int y, int w, int line_y) {
+    const bool show = j != nullptr;
+    for (lv_obj_t *o : {depart_, arrow_, arrive_, late_, badge_, badge_text_, more_, clock_, duration_, price_})
+      shown(o, show);
+    shown(line_, show && line_under);
+    for (int k = 0; k < MAX_CHIPS; k++) {
+      shown(chips_[k].block, false);
+      shown(chips_[k].icon, false);
+      chips_[k].sign.hide();
+      shown(chips_[k].text, false);
+      if (k + 1 < MAX_CHIPS) shown(next_[k], false);
+    }
+    if (!show) return;
+
+    const int th = ui::line_height(look.times);
+    const int right = x0 + w;
+    // Line one: the times, the delay, and the badge with how long until it leaves.
+    const std::string until = until_text(plugin, j->departs(), now);
+    const int bw = ui::text_width(until, Font::BODY) + 2 * look.pad + ui::px(6);
+    const int bh = ui::line_height(Font::BODY) + ui::px(4);
+    lv_obj_set_size(badge_, bw, bh);
+    lv_obj_set_pos(badge_, right - bw, y + (th - bh) / 2);
+    lv_obj_set_style_radius(badge_, bh / 2, 0);
+    if (first_ != first || !painted_) {
+      ui::set_fill(badge_, Tone::NORMAL, first ? theme::ACCENT : theme::RAISED);
+      ui::set_color(badge_text_, first ? theme::ON_ACCENT : theme::INK);
+      first_ = first;
+    }
+    ui::set_text(badge_text_, until);
+    lv_obj_set_size(badge_text_, bw, ui::line_height(Font::BODY));
+    lv_obj_set_pos(badge_text_, right - bw, y + (th - bh) / 2 + ui::px(2));
+
+    // Where it is narrow, what does not fit beside the badge goes: first the arrival, then the badge.
+    const std::string dep = clock_of(j->departs()), arr = clock_of(j->arrives());
+    const Font af = look.icons ? Font::ICON_SMALL : look.times;
+    const int dep_w = ui::text_width(dep, look.times);
+    const int arr_w =
+        ui::px(12) + ui::text_width(look.icons ? ui::icon(ICON_ARROW) : "-", af) + ui::text_width(arr, look.times);
+    const int badge_w = until.empty() ? 0 : bw + ui::px(8);
+    const bool with_arrival = dep_w + arr_w + badge_w <= w;
+    const bool with_badge = !until.empty() && dep_w + (with_arrival ? arr_w : 0) + badge_w <= w;
+    shown(badge_, with_badge);
+    shown(badge_text_, with_badge);
+    shown(arrow_, with_arrival);
+    shown(arrive_, with_arrival);
+    int x = place(depart_, dep, look.times, x0, y);
+    if (with_arrival) {
+      x = place(arrow_, look.icons ? ui::icon(ICON_ARROW) : "-", af, x + ui::px(6),
+                y + (th - ui::line_height(af)) / 2);
+      x = place(arrive_, arr, look.times, x + ui::px(6), y);
+    }
+    const int late = look.late ? late_minutes(*j) : 0;
+    x = place(late_, late ? tessera::format(T(plugin, "late"), static_cast<long>(late)) : "", Font::BODY,
+              x + ui::px(8), y + th - ui::line_height(Font::BODY));
+    ui::set_tone(late_, late ? Tone::ALERT : Tone::NORMAL, theme::MUTED);
+
+    // The vehicles as islands: on a line of their own under the times, with how long the journey takes at the right;
+    // on one line beside the times, up to the badge.
+    const int chip_h = look.chip_h;
+    const int y2 = look.single ? y + (th - chip_h) / 2 : y + th + look.line_gap;
+    const bool dur_shown = look.duration && !look.single;
+    const std::string price = dur_shown && look.price ? plugin->price_text(*j) : "";
+    const std::string dur = dur_shown ? duration_text(plugin, j->arrives() - j->departs()) : "";
+    const int dw = dur_shown ? ui::text_width(dur, Font::BODY) + ui::px(2) : 0;
+    const int cw = look.icons && dur_shown ? ui::text_width(ui::icon(ICON_CLOCK), Font::ICON_SMALL) : 0;
+    const int dx = right - dw;
+    shown(duration_, dur_shown);
+    shown(clock_, dur_shown && look.icons);
+    place(duration_, dur, Font::BODY, dx, y2 + (chip_h - ui::line_height(Font::BODY)) / 2);
+    place(clock_, cw ? ui::icon(ICON_CLOCK) : "", Font::ICON_SMALL, dx - cw - ui::px(4),
+          y2 + (chip_h - ui::line_height(Font::ICON_SMALL)) / 2);
+    // The price before the clock, on its own.
+    const int pw = price.empty() ? 0 : ui::text_width(price, Font::BODY) + ui::px(2);
+    shown(price_, pw > 0);
+    place(price_, price, Font::BODY, dx - cw - ui::px(14) - pw, y2 + (chip_h - ui::line_height(Font::BODY)) / 2);
+    ui::set_color(price_, theme::MUTED);
+    // The vehicles take the room they need first; the price only where it is left (else it stays for the steps).
+    const int limit = look.single ? right - (until.empty() ? 0 : bw + ui::px(10))
+                      : dur_shown  ? dx - cw - ui::px(12)
+                                   : right;
+
+    // The islands: every ride, and a walk as its icon alone; the walks of a transfer are left out (steps.h).
+    const Leg *chips[MAX_CHIPS + 8];
+    int total = 0;
+    for (size_t i = 0; i < j->legs.size(); i++)
+      if (!transfer_walk(j->legs, i) && total < MAX_CHIPS + 8) chips[total++] = &j->legs[i];
+    int cx = look.single ? x + ui::px(12) : x0;
+    const int count = std::min(total, MAX_CHIPS);
+    ui::set_text(more_, "");
+    for (int k = 0; k < count; k++) {
+      const Leg &leg = *chips[k];
+      Chip &ch = chips_[k];
+      const Vehicle v = vehicle_of(leg.mode.c_str());
+      // Its icon, or the sign of its letter where the screen has no icon for it.
+      const std::string icon = look.icons ? glyph_of(v) : "";
+      const std::string letter = look.icons && icon.empty() ? letter_of(plugin, v) : "";
+      const int iw = !icon.empty() ? ui::text_width(icon, Font::ICON_SMALL) : !letter.empty() ? ch.sign.side() : 0;
+      // A walk is its icon alone; without names every vehicle is.
+      const bool foot = (leg.walk() || !look.names) && look.icons && (!icon.empty() || !letter.empty());
+      const std::string name = foot ? std::string() : name_of(plugin, leg);
+      const int room = limit - cx - 2 * look.pad - iw - ui::px(4);
+      if (room < (foot ? 0 : ui::px(20))) {
+        place(more_, "+" + std::to_string(total - k), Font::BODY, cx, y2 + (chip_h - ui::line_height(Font::BODY)) / 2);
+        break;
+      }
+      const int nw = foot ? 0 : std::min(ui::text_width(name, Font::BODY) + ui::px(2), room);
+      const int cwid = foot ? look.pad + iw + look.pad : look.pad + iw + (iw ? ui::px(4) : 0) + nw + look.pad;
+      shown(ch.block, true);
+      shown(ch.icon, !icon.empty());
+      shown(ch.text, !foot);
+      lv_obj_set_size(ch.block, cwid, chip_h);
+      lv_obj_set_pos(ch.block, cx, y2);
+      lv_obj_set_style_radius(ch.block, chip_h / 2, 0);
+      ui::set_color(ch.icon, mark_of(v));
+      place(ch.icon, icon, Font::ICON_SMALL, cx + look.pad, y2 + (chip_h - ui::line_height(Font::ICON_SMALL)) / 2);
+      if (!letter.empty()) ch.sign.show(letter, mark_of(v), cx + look.pad, y2, chip_h);
+      else ch.sign.hide();
+      place(ch.text, name, Font::BODY, cx + look.pad + iw + (iw ? ui::px(4) : 0),
+            y2 + (chip_h - ui::line_height(Font::BODY)) / 2, nw);
+      cx += cwid;
+      if (k + 1 < count) {
+        const int nx = ui::text_width(look.icons ? ui::icon(ICON_NEXT) : ">", Font::ICON_SMALL);
+        place(next_[k], look.icons ? ui::icon(ICON_NEXT) : ">", Font::ICON_SMALL, cx + ui::px(2),
+              y2 + (chip_h - ui::line_height(Font::ICON_SMALL)) / 2);
+        shown(next_[k], true);
+        cx += nx + ui::px(4);
+      }
+      if (k == count - 1 && total > count)
+        place(more_, "+" + std::to_string(total - count), Font::BODY, cx + ui::px(6),
+              y2 + (chip_h - ui::line_height(Font::BODY)) / 2);
+    }
+    // Where the vehicles end ("+2" included): the price shows only if it fits after them.
+    int chips_end = cx;
+    const char *more = lv_label_get_text(more_);
+    if (more && *more)
+      chips_end = std::max(chips_end, static_cast<int>(lv_obj_get_x(more_)) + ui::text_width(more, Font::BODY));
+    if (pw && chips_end + ui::px(10) > dx - cw - ui::px(14) - pw) shown(price_, false);
+    // The hairline under the journey.
+    lv_obj_set_size(line_, w, 1);
+    lv_obj_set_pos(line_, x0, line_y);
+    painted_ = true;
+  }
+
+ private:
+  struct Chip {
+    lv_obj_t *block{}, *icon{}, *text{};
+    Sign sign;
+  };
+  // A label at (x, y), as wide as its text; returns its right edge.
+  static int place(lv_obj_t *label, const std::string &text, Font font, int x, int y, int max_w = 0) {
+    ui::set_text(label, text);
+    int w = text.empty() ? 1 : ui::text_width(text, font) + ui::px(2);
+    if (max_w > 0) w = std::min(w, max_w);
+    lv_obj_set_size(label, std::max(1, w), ui::line_height(font));
+    lv_obj_set_pos(label, x, y);
+    return x + (text.empty() ? 0 : w);
+  }
+
+  bool first_ = false, painted_ = false;
+  lv_obj_t *depart_{}, *arrow_{}, *arrive_{}, *late_{}, *badge_{}, *badge_text_{}, *more_{}, *clock_{}, *duration_{},
+      *price_{}, *line_{};
+  lv_obj_t *next_[MAX_CHIPS - 1]{};
+  Chip chips_[MAX_CHIPS];
+};
+
 // ---- The tile ----
 //
 // A head with the route and "Change" (a tap there opens the route card), then a block per journey, as many as fit:
@@ -877,7 +1141,7 @@ class JourneysTile : public tessera::Tile {
     names_ = width_ >= ui::px(250);
     show_dur_ = width_ >= ui::px(300);
     const int want = 3;
-    auto fit = [&]() { return (height_ - head_h_ - head_gap_ + 1) / std::max(1, row_h_); };
+    auto fit = [&]() { return (height_ - head_h_ - head_gap_ + 1) / std::max(1, look_.row_h); };
     bool chosen = false;
     for (Font f : {Font::HEADLINE, Font::BODY_LARGE, Font::TITLE}) {
       layout(f, false, false);
@@ -894,6 +1158,12 @@ class JourneysTile : public tessera::Tile {
         if (fit() <= two) layout(Font::TITLE, true, false);
       }
     }
+
+    look_.names = names_;
+    look_.duration = show_dur_;
+    look_.price = width_ >= ui::px(380);  // with the option NS prices, on a tile wide enough
+    look_.icons = icons_;
+    look_.late = late_;
 
     // "Change" as a key: a pill of the screen's pale blue, as high as the head, so a finger finds it.
     const std::string change = show_change_ ? T(plugin_, "change_route") : "";
@@ -914,42 +1184,17 @@ class JourneysTile : public tessera::Tile {
     lv_label_set_long_mode(head_, LV_LABEL_LONG_MODE_DOTS);
 
     const int top = head_h_ + head_gap_;
-    const int count = std::max(1, std::min(MAX_ROWS, (height_ - top + 1) / row_h_));
+    const int count = std::max(1, std::min(MAX_ROWS, (height_ - top + 1) / look_.row_h));
     // The room left under the last journey is shared out: each journey gets an equal part, half above and half under
     // it, so the journeys fill the tile to its foot.
-    const int extra = std::max(0, (height_ - top - count * row_h_) / count);
-    row_h_ += extra;
+    const int extra = std::max(0, (height_ - top - count * look_.row_h) / count);
+    look_.row_h += extra;
     rows_.resize(count);
     plugin_->want_tile(count - 1);  // journeys for every row (cache.h asks the first three before the rest)
     for (int i = 0; i < count; i++) {
       Row &r = rows_[i];
-      r.y = top + i * row_h_ + extra / 2;
-      r.depart = ui::label(c.parent, times_, theme::INK);
-      r.arrow = ui::label(c.parent, icons_ ? Font::ICON_SMALL : times_, theme::MUTED);
-      ui::set_text(r.arrow, icons_ ? ui::icon(ICON_ARROW) : "-");
-      r.arrive = ui::label(c.parent, times_, theme::INK);
-      r.late = ui::label(c.parent, Font::BODY, theme::MUTED);
-      r.badge = ui::block(c.parent, theme::ACCENT);
-      r.badge_text = ui::label(c.parent, Font::BODY, theme::ON_ACCENT);
-      lv_obj_set_style_text_align(r.badge_text, LV_TEXT_ALIGN_CENTER, 0);
-      for (int k = 0; k < MAX_CHIPS; k++) {
-        Chip &ch = r.chips[k];
-        ch.block = ui::block(c.parent, theme::RAISED);
-        ch.icon = ui::label(c.parent, Font::ICON_SMALL, theme::MARK_BLUE);
-        ch.sign.create(c.parent);
-        ch.text = ui::label(c.parent, Font::BODY, theme::INK);
-        if (k + 1 < MAX_CHIPS) {
-          r.next[k] = ui::label(c.parent, Font::ICON_SMALL, theme::SUBTLE);
-          ui::set_text(r.next[k], icons_ ? ui::icon(ICON_NEXT) : ">");
-        }
-      }
-      r.more = ui::label(c.parent, Font::BODY, theme::MUTED);
-      r.clock = ui::label(c.parent, Font::ICON_SMALL, theme::MUTED);
-      ui::set_text(r.clock, icons_ ? ui::icon(ICON_CLOCK) : "");
-      r.price = ui::label(c.parent, Font::BODY, theme::MUTED);
-      r.duration = ui::label(c.parent, Font::BODY, theme::MUTED);
-      r.line = ui::block(c.parent, theme::LINE);
-      lv_obj_set_style_radius(r.line, 0, 0);
+      r.y = top + i * look_.row_h + extra / 2;
+      r.row.create(c.parent, look_);
     }
     note_ = ui::label(c.parent, Font::BODY_LARGE, theme::MUTED);
     lv_obj_set_size(note_, width_, ui::line_height(Font::BODY_LARGE));
@@ -996,7 +1241,7 @@ class JourneysTile : public tessera::Tile {
                                                 : shown_.empty() ? (stale ? "waiting" : "none") : nullptr;
     ui::set_text(note_, why ? T(plugin_, why) : (stale && shown_.size() < rows_.size() ? T(plugin_, "old") : ""));
     if (!why && stale && shown_.size() < rows_.size())
-      lv_obj_set_pos(note_, 0, rows_[shown_.size()].y + gap_);
+      lv_obj_set_pos(note_, 0, rows_[shown_.size()].y + look_.gap);
     else
       lv_obj_set_pos(note_, 0, head_h_ + head_gap_);
     for (size_t i = 0; i < rows_.size(); i++) {
@@ -1010,21 +1255,7 @@ class JourneysTile : public tessera::Tile {
     ui::set_color(change_, theme::ACCENT);
     ui::set_fill(change_key_, Tone::NORMAL, theme::ACCENT_TINT);
     ui::set_color(note_, theme::MUTED);
-    for (Row &r : rows_) {
-      ui::set_color(r.depart, theme::INK);
-      ui::set_color(r.arrive, theme::INK);
-      ui::set_color(r.arrow, theme::MUTED);
-      ui::set_color(r.clock, theme::MUTED);
-      ui::set_color(r.duration, theme::MUTED);
-      ui::set_color(r.more, theme::MUTED);
-      ui::set_fill(r.line, Tone::NORMAL, theme::LINE);
-      for (int k = 0; k < MAX_CHIPS; k++) {
-        ui::set_fill(r.chips[k].block, Tone::NORMAL, theme::RAISED);
-        ui::set_color(r.chips[k].text, theme::INK);
-        if (k + 1 < MAX_CHIPS) ui::set_color(r.next[k], theme::SUBTLE);
-      }
-      r.first = !r.first;  // paint the badge again
-    }
+    for (Row &r : rows_) r.row.theme();
   }
 
   void on_tap() override {
@@ -1034,7 +1265,7 @@ class JourneysTile : public tessera::Tile {
       tessera::open_card(plugin_->plugin_id(), "route", "", tile_, T(plugin_, "route_title"));
       return;
     }
-    int row = at.y >= 0 ? (at.y - (head_h_ + head_gap_)) / row_h_ : 0;
+    int row = at.y >= 0 ? (at.y - (head_h_ + head_gap_)) / look_.row_h : 0;
     if (row < 0 || row >= static_cast<int>(std::min(shown_.size(), rows_.size()))) row = 0;
     const Journey *j = find(shown_[row]);
     if (!j) return;
@@ -1044,18 +1275,9 @@ class JourneysTile : public tessera::Tile {
 
  private:
   static constexpr int MAX_ROWS = 6;
-  static constexpr int MAX_CHIPS = 3;
-  struct Chip {
-    lv_obj_t *block{}, *icon{}, *text{};
-    Sign sign;
-  };
   struct Row {
     int y = 0;
-    bool first = false;
-    lv_obj_t *depart{}, *arrow{}, *arrive{}, *late{}, *badge{}, *badge_text{}, *more{}, *clock{}, *duration{}, *price{},
-        *line{};
-    lv_obj_t *next[MAX_CHIPS - 1]{};
-    Chip chips[MAX_CHIPS];
+    JourneyRow row;
   };
 
   const Journey *find(uint32_t departs) const {
@@ -1064,200 +1286,28 @@ class JourneysTile : public tessera::Tile {
     return nullptr;
   }
 
-  // Roomy, or compact: less air between and inside the journeys, and chips just as high as their icon. The times stay
-  // in TITLE (18 px on a 4-inch screen; BODY_LARGE is larger, 21 px). On a 4-inch screen a 2x2 tile has about 230 px:
-  // roomy journeys take about 71 px (two fit), compact ones about 57 (three fit).
-  // The times in `times`, roomy or compact (less air, chips as high as their icon), on two lines (the vehicles under
-  // the times) or one (`single`: beside them).
+  // The rows' look (shared with the list, JourneyRow), roomy or compact, on two lines or one.
   void layout(Font times, bool compact, bool single) {
-    times_ = times;
-    single_ = single;
-    gap_ = ui::px(compact ? 3 : (ui::large() ? 7 : 4));
-    pad_ = ui::px(compact ? 6 : (ui::large() ? 7 : 5));
-    line_gap_ = ui::px(compact ? 1 : 4);
-    chip_h_ = std::max(ui::line_height(Font::ICON_SMALL), ui::line_height(Font::BODY)) + ui::px(compact ? 0 : 4);
-    row_h_ = single ? std::max(ui::line_height(times_), chip_h_) + 2 * gap_ + 1
-                    : ui::line_height(times_) + line_gap_ + chip_h_ + 2 * gap_ + 1;
-    head_gap_ = compact ? ui::px(2) : gap_;
-  }
-
-  // "16 min", "now", or the time of day an hour or more away.
-  std::string until_text(uint32_t at, uint32_t now) const {
-    // How many minutes until it leaves, within the hour; further away no badge (the time is at the left).
-    if (at <= now + 59) return T(plugin_, "now");
-    const uint32_t minutes = (at - now) / 60;
-    if (minutes > 60) return "";
-    return tessera::format(T(plugin_, "minutes"), static_cast<long>(minutes));
-  }
-
-  // A label at (x, y), as wide as its text; returns its right edge.
-  static int place(lv_obj_t *label, const std::string &text, Font font, int x, int y, int max_w = 0) {
-    ui::set_text(label, text);
-    int w = text.empty() ? 1 : ui::text_width(text, font) + ui::px(2);
-    if (max_w > 0) w = std::min(w, max_w);
-    lv_obj_set_size(label, std::max(1, w), ui::line_height(font));
-    lv_obj_set_pos(label, x, y);
-    return x + (text.empty() ? 0 : w);
+    look_.layout(times, compact, single);
+    head_gap_ = compact ? ui::px(2) : look_.gap;
   }
 
   void paint_row(Row &r, const Journey *j, uint32_t now, bool first, bool line_under) {
-    const bool show = j != nullptr;
-    for (lv_obj_t *o : {r.depart, r.arrow, r.arrive, r.late, r.badge, r.badge_text, r.more, r.clock, r.duration, r.price})
-      shown(o, show);
-    shown(r.line, show && line_under);
-    for (int k = 0; k < MAX_CHIPS; k++) {
-      shown(r.chips[k].block, false);
-      shown(r.chips[k].icon, false);
-      r.chips[k].sign.hide();
-      shown(r.chips[k].text, false);
-      if (k + 1 < MAX_CHIPS) shown(r.next[k], false);
-    }
-    if (!show) return;
-
-    const int th = ui::line_height(times_);
-    // Line one: the times, the delay, and the badge with how long until it leaves.
-    const std::string until = until_text(j->departs(), now);
-    shown(r.badge, !until.empty());
-    shown(r.badge_text, !until.empty());
-    const int bw = ui::text_width(until, Font::BODY) + 2 * pad_;
-    const int bh = ui::line_height(Font::BODY) + ui::px(4);
-    lv_obj_set_size(r.badge, bw, bh);
-    lv_obj_set_pos(r.badge, width_ - bw, r.y + (th - bh) / 2);
-    lv_obj_set_style_radius(r.badge, bh / 2, 0);
-    if (r.first != first || !painted_) {
-      ui::set_fill(r.badge, Tone::NORMAL, first ? theme::ACCENT : theme::RAISED);
-      ui::set_color(r.badge_text, first ? theme::ON_ACCENT : theme::INK);
-      r.first = first;
-    }
-    ui::set_text(r.badge_text, until);
-    lv_obj_set_size(r.badge_text, bw, ui::line_height(Font::BODY));
-    lv_obj_set_pos(r.badge_text, width_ - bw, r.y + (th - bh) / 2 + ui::px(2));
-
-    // On a narrow tile what does not fit beside the badge goes: first the arrival, then the badge.
-    const std::string dep = clock_of(j->departs()), arr = clock_of(j->arrives());
-    const Font af = icons_ ? Font::ICON_SMALL : times_;
-    const int dep_w = ui::text_width(dep, times_);
-    const int arr_w = ui::px(12) + ui::text_width(icons_ ? ui::icon(ICON_ARROW) : "-", af) + ui::text_width(arr, times_);
-    const int badge_w = until.empty() ? 0 : bw + ui::px(8);
-    const bool with_arrival = dep_w + arr_w + badge_w <= width_;
-    const bool with_badge = !until.empty() && dep_w + (with_arrival ? arr_w : 0) + badge_w <= width_;
-    shown(r.badge, with_badge);
-    shown(r.badge_text, with_badge);
-    shown(r.arrow, with_arrival);
-    shown(r.arrive, with_arrival);
-    int x = place(r.depart, dep, times_, 0, r.y);
-    if (with_arrival) {
-      x = place(r.arrow, icons_ ? ui::icon(ICON_ARROW) : "-", af, x + ui::px(6), r.y + (th - ui::line_height(af)) / 2);
-      x = place(r.arrive, arr, times_, x + ui::px(6), r.y);
-    }
-    const int late = late_ ? late_minutes(*j) : 0;
-    x = place(r.late, late ? tessera::format(T(plugin_, "late"), static_cast<long>(late)) : "", Font::BODY, x + ui::px(8),
-              r.y + th - ui::line_height(Font::BODY));
-    ui::set_tone(r.late, late ? Tone::ALERT : Tone::NORMAL, theme::MUTED);
-
-    // The vehicles as chips: on a line of their own under the times, with how long the journey takes at the right; on a
-    // tile of one line per journey beside the times, up to the badge.
-    const int y2 = single_ ? r.y + (th - chip_h_) / 2 : r.y + th + line_gap_;
-    const bool dur_shown = show_dur_ && !single_;
-    // With the option NS prices, on a tile wide enough: the price before the duration.
-    const std::string price = dur_shown && width_ >= ui::px(380) ? plugin_->price_text(*j) : "";
-    const std::string dur = dur_shown ? duration_text(plugin_, j->arrives() - j->departs()) : "";
-    const int dw = dur_shown ? ui::text_width(dur, Font::BODY) + ui::px(2) : 0;
-    const int cw = icons_ && dur_shown ? ui::text_width(ui::icon(ICON_CLOCK), Font::ICON_SMALL) : 0;
-    const int dx = width_ - dw;
-    shown(r.duration, dur_shown);
-    shown(r.clock, dur_shown && icons_);
-    place(r.duration, dur, Font::BODY, dx, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
-    place(r.clock, cw ? ui::icon(ICON_CLOCK) : "", Font::ICON_SMALL, dx - cw - ui::px(4),
-          y2 + (chip_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
-    // The price before the clock, on its own.
-    const int pw = price.empty() ? 0 : ui::text_width(price, Font::BODY) + ui::px(2);
-    shown(r.price, pw > 0);
-    place(r.price, price, Font::BODY, dx - cw - ui::px(14) - pw, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
-    ui::set_color(r.price, theme::MUTED);
-    // The vehicles take the room they need first; the price only where it is left (else it stays for the steps).
-    const int limit = single_ ? width_ - (until.empty() ? 0 : bw + ui::px(10)) : dur_shown ? dx - cw - ui::px(12) : width_;
-
-    // The chips: every ride, and a walk as its icon alone; the walks of a transfer are left out (steps.h).
-    std::vector<const Leg *> chips;
-    for (size_t i = 0; i < j->legs.size(); i++)
-      if (!transfer_walk(j->legs, i)) chips.push_back(&j->legs[i]);
-    const int total = static_cast<int>(chips.size());
-    int cx = single_ ? x + ui::px(12) : 0;
-    const int count = std::min(total, MAX_CHIPS);
-    for (int k = 0; k < count; k++) {
-      const Leg &leg = *chips[k];
-      Chip &ch = r.chips[k];
-      const Vehicle v = vehicle_of(leg.mode.c_str());
-      // Its icon, or the sign of its letter where the screen has no icon for it.
-      const std::string icon = icons_ ? glyph_of(v) : "";
-      const std::string letter = icons_ && icon.empty() ? letter_of(plugin_, v) : "";
-      const int iw = !icon.empty() ? ui::text_width(icon, Font::ICON_SMALL) : !letter.empty() ? ch.sign.side() : 0;
-      // A walk is its icon alone; on a narrow tile every vehicle is.
-      const bool foot = (leg.walk() || !names_) && icons_ && (!icon.empty() || !letter.empty());
-      const std::string name = foot ? std::string() : name_of(plugin_, leg);
-      const int room = limit - cx - 2 * pad_ - iw - ui::px(4);
-      if (room < (foot ? 0 : ui::px(20))) {
-        place(r.more, "+" + std::to_string(total - k), Font::BODY, cx,
-              y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
-        shown(r.more, true);
-        break;
-      }
-      const int nw = foot ? 0 : std::min(ui::text_width(name, Font::BODY) + ui::px(2), room);
-      const int w = foot ? pad_ + iw + pad_ : pad_ + iw + (iw ? ui::px(4) : 0) + nw + pad_;
-      shown(ch.block, true);
-      shown(ch.icon, !icon.empty());
-      shown(ch.text, !foot);
-      lv_obj_set_size(ch.block, w, chip_h_);
-      lv_obj_set_pos(ch.block, cx, y2);
-      lv_obj_set_style_radius(ch.block, chip_h_ / 2, 0);
-      ui::set_color(ch.icon, mark_of(v));
-      place(ch.icon, icon, Font::ICON_SMALL, cx + pad_, y2 + (chip_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
-      if (!letter.empty()) ch.sign.show(letter, mark_of(v), cx + pad_, y2, chip_h_);
-      else ch.sign.hide();
-      place(ch.text, name, Font::BODY, cx + pad_ + iw + (iw ? ui::px(4) : 0), y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2,
-            nw);
-      cx += w;
-      if (k + 1 < count) {
-        const int nx = ui::text_width(icons_ ? ui::icon(ICON_NEXT) : ">", Font::ICON_SMALL);
-        place(r.next[k], icons_ ? ui::icon(ICON_NEXT) : ">", Font::ICON_SMALL, cx + ui::px(2),
-              y2 + (chip_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
-        shown(r.next[k], true);
-        cx += nx + ui::px(4);
-      }
-      if (k == count - 1 && total > count) {
-        place(r.more, "+" + std::to_string(total - count), Font::BODY, cx + ui::px(6),
-              y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
-      } else if (k == count - 1) {
-        ui::set_text(r.more, "");
-      }
-    }
-    // Where the vehicles end ("+2" included): the price shows only if it fits after them.
-    int chips_end = cx;
-    const char *more = lv_label_get_text(r.more);
-    if (more && *more && !lv_obj_has_flag(r.more, LV_OBJ_FLAG_HIDDEN))
-      chips_end = std::max(chips_end, static_cast<int>(lv_obj_get_x(r.more)) + ui::text_width(more, Font::BODY));
-    if (pw && chips_end + ui::px(10) > dx - cw - ui::px(14) - pw) shown(r.price, false);
-    // The thin line under the journey.
-    lv_obj_set_size(r.line, width_, 1);
-    // The line halfway between this journey's foot and the next one's top.
-    const int content_h = single_ ? std::max(th, chip_h_) : th + line_gap_ + chip_h_;
-    lv_obj_set_pos(r.line, 0, r.y + content_h + (row_h_ - content_h) / 2);
-    painted_ = true;
+    // The hairline halfway between this journey's foot and the next one's top.
+    const int content_h = look_.content_h();
+    r.row.paint(plugin_, look_, j, now, first, line_under, 0, r.y, width_, r.y + content_h + (look_.row_h - content_h) / 2);
   }
 
   JourneyPlanner *plugin_;
-  int width_ = 0, height_ = 0, tile_ = -1, walk_ = 0, gap_ = 0, pad_ = 0, head_h_ = 0, chip_h_ = 0, row_h_ = 1,
-      line_gap_ = 4, head_gap_ = 0;
-  Font times_ = Font::TITLE;
-  bool late_ = true, own_stale_ = false, icons_ = true, painted_ = false, single_ = false, names_ = true,
-       show_dur_ = true, show_change_ = true;
+  int width_ = 0, height_ = 0, tile_ = -1, walk_ = 0, head_h_ = 0, head_gap_ = 0;
+  RowLook look_;
+  bool late_ = true, own_stale_ = false, icons_ = true, names_ = true, show_dur_ = true, show_change_ = true;
   std::string name_, own_wait_;
   Legs own_legs_;
   Snapshot journeys_ = no_journeys();
   uint64_t journeys_stamp_ = ~0ull;
   std::vector<uint32_t> shown_;
-  std::vector<Row> rows_;
+  BigVec<Row> rows_;
   lv_obj_t *head_{}, *change_{}, *change_key_{}, *note_{};
 };
 
@@ -1401,60 +1451,48 @@ class ListCard : public tessera::Card, public Lit {
     plugin_->want(MORE);
     plugin_->set_from_list(false);
     icons_ = ui::covers(ui::icon(ICON_BUS) + ui::icon(ICON_TRAIN), Font::ICON_SMALL);
-    // Six journeys fill the page: each a sixth of its height, two lines as on the tile (the times large, with the
-    // minutes until it leaves at the right; under them the vehicles as chips and how long it takes).
-    count_ = std::max(1, std::min(PER_PAGE, h_ / (ui::line_height(Font::BODY_LARGE) + ui::line_height(Font::ICON_SMALL))));
-    row_h_ = h_ / count_;
-    key_ = std::max(ui::mm(9), std::min(row_h_, ui::mm(12)));
     // The keys at the right, in a narrow column every row leaves free: a page up and down (a chevron), or Earlier
     // and Later at the ends (an arrow in the screen's blue).
     room_ = w_ - key_w_ - ui::px(6);
-    chip_h_ = ui::line_height(Font::ICON_SMALL);
-    // The times as large as two lines leave room for.
-    times_font_ = Font::BODY_LARGE;
-    for (Font f : {Font::HEADLINE, Font::TITLE})
-      if (ui::line_height(f) + chip_h_ + ui::px(10) <= row_h_ && ui::line_height(f) > ui::line_height(times_font_)) {
-        times_font_ = f;
+    // The journeys on one rounded panel of the tile's colour, drawn as the tile draws them (JourneyRow): the times
+    // large with the minutes until it leaves, the vehicles as darker islands, hairlines between them.
+    inset_ = ui::px(16);
+    const int inner_h = h_ - 2 * ui::px(8);
+    // The times as large as five journeys a page leave room for; else compact.
+    bool chosen = false;
+    for (Font f : {Font::HEADLINE, Font::BODY_LARGE, Font::TITLE}) {
+      look_.layout(f, false, false);
+      if (look_.row_h * 5 <= inner_h) {
+        chosen = true;
         break;
       }
-    // The journeys on one rounded panel, as a phone's list: lines between them that leave its edges free.
-    panel_ = ui::block(parent, theme::RAISED);
+    }
+    if (!chosen) look_.layout(Font::TITLE, true, false);
+    look_.price = true;
+    look_.icons = icons_;
+    count_ = std::max(1, std::min(PER_PAGE, inner_h / look_.row_h));
+    // The room left is shared out: each journey gets an equal part, so they fill the panel to its foot.
+    look_.row_h = inner_h / count_;
+    top_ = ui::px(8);
+    panel_ = ui::block(parent, theme::CARD);
     lv_obj_set_pos(panel_, 0, 0);
     lv_obj_set_size(panel_, room_, h_);
     lv_obj_set_style_radius(panel_, ui::px(16), 0);
     for (int i = 0; i < count_; i++) {
       Row &r = rows_[i];
-      const int y = i * row_h_;
-      r.fill = ui::block(parent, theme::TRACK);
-      lv_obj_set_pos(r.fill, 0, y + ui::px(2));
-      lv_obj_set_size(r.fill, room_, row_h_ - ui::px(4));
+      const int y = top_ + i * look_.row_h;
+      // Under a finger the row lights up as a pressed row does.
+      r.fill = ui::block(parent, theme::CARD_PRESSED);
+      lv_obj_set_pos(r.fill, ui::px(6), y);
+      lv_obj_set_size(r.fill, room_ - ui::px(12), look_.row_h);
       lv_obj_set_style_radius(r.fill, ui::px(12), 0);
-      r.times = ui::label(parent, times_font_, theme::INK);
-      r.badge = ui::block(parent, theme::RAISED);
-      r.badge_text = ui::label(parent, Font::BODY, theme::INK);
-      lv_obj_set_style_text_align(r.badge_text, LV_TEXT_ALIGN_CENTER, 0);
-      r.clock = ui::label(parent, Font::ICON_SMALL, theme::MUTED);
-      ui::set_text(r.clock, icons_ ? ui::icon(ICON_CLOCK) : "");
-      r.price = ui::label(parent, Font::BODY, theme::MUTED);
-      r.duration = ui::label(parent, Font::BODY, theme::MUTED);
-      for (int k = 0; k < MAX_MARKS; k++) {
-        r.chips[k] = ui::block(parent, theme::RAISED);
-        r.icons[k] = ui::label(parent, Font::ICON_SMALL, theme::MARK_BLUE);
-        r.names[k] = ui::label(parent, Font::BODY, theme::INK);
-        lv_label_set_long_mode(r.names[k], LV_LABEL_LONG_MODE_DOTS);
-        r.signs[k].create(parent);
-        r.next[k] = ui::label(parent, Font::ICON_SMALL, theme::SUBTLE);
-        ui::set_text(r.next[k], icons_ ? ui::icon(ICON_NEXT) : ">");
-      }
-      r.more = ui::label(parent, Font::BODY, theme::MUTED);
-      r.line = ui::block(parent, theme::LINE);
-      lv_obj_set_pos(r.line, ui::px(12), y + row_h_ - 1);
-      lv_obj_set_size(r.line, room_ - ui::px(24), 1);
+      shown(r.fill, false);
+      r.row.create(parent, look_);
     }
     rail_.create(parent, w_ - key_w_ + ui::px(6), up_y_, key_w_ - ui::px(12), h_ - up_y_);
     note_ = ui::label(parent, Font::BODY_LARGE, theme::MUTED);
-    lv_obj_set_pos(note_, ui::px(8), (row_h_ - ui::line_height(Font::BODY_LARGE)) / 2);
-    lv_obj_set_size(note_, room_ - ui::px(16), ui::line_height(Font::BODY_LARGE));
+    lv_obj_set_pos(note_, inset_, top_ + (look_.row_h - ui::line_height(Font::BODY_LARGE)) / 2);
+    lv_obj_set_size(note_, room_ - 2 * inset_, ui::line_height(Font::BODY_LARGE));
     build(true);
   }
 
@@ -1487,9 +1525,9 @@ class ListCard : public tessera::Card, public Lit {
       paint();
       return;
     }
-    const int i = at.y / row_h_;
+    const int i = (at.y - top_) / look_.row_h;
     const size_t n = static_cast<size_t>(page_ * count_ + i);
-    if (at.y < 0 || i >= count_ || n >= shown_.size()) return;
+    if (at.y < top_ || i >= count_ || n >= shown_.size()) return;
     const Journey &j = *shown_[n];
     // The row lights up grey, as a key does; its steps open when it goes back (unlight, the plugin's next interval).
     plugin_->choose(tile_, j.departs());
@@ -1511,7 +1549,11 @@ class ListCard : public tessera::Card, public Lit {
   void on_theme() override {
     clock_.theme();
     rail_.theme();
-    ui::set_fill(panel_, Tone::NORMAL, theme::RAISED);
+    ui::set_fill(panel_, Tone::NORMAL, theme::CARD);
+    for (int i = 0; i < count_; i++) {
+      ui::set_fill(rows_[i].fill, Tone::NORMAL, theme::CARD_PRESSED);
+      rows_[i].row.theme();
+    }
     paint();
   }
 
@@ -1524,11 +1566,9 @@ class ListCard : public tessera::Card, public Lit {
     return !shown_.empty() && now && shown_.front()->departs() > now + 600;
   }
 
-  // A key at the right: a page up or down (an arrow), or a word at the end of the list (Earlier, Later); hidden for none.
   struct Row {
-    lv_obj_t *fill{}, *times{}, *badge{}, *badge_text{}, *clock{}, *duration{}, *price{}, *more{}, *line{};
-    lv_obj_t *chips[MAX_MARKS] = {}, *icons[MAX_MARKS] = {}, *names[MAX_MARKS] = {}, *next[MAX_MARKS] = {};
-    Sign signs[MAX_MARKS];
+    lv_obj_t *fill{};
+    JourneyRow row;
   };
 
   void build(bool to_chosen) {
@@ -1560,136 +1600,17 @@ class ListCard : public tessera::Card, public Lit {
     ui::set_text(note_, shown_.empty() ? T(plugin_, !wait.empty() ? (wait == "failed" ? "failed" : "waiting") : "none")
                                        : "");
     ui::set_color(note_, theme::MUTED);
+    const uint32_t now = tessera::epoch();
+    const int content_h = look_.content_h();
     for (int i = 0; i < count_; i++) {
       Row &r = rows_[i];
       const size_t n = static_cast<size_t>(page_ * count_ + i);
       const Journey *j = n < shown_.size() ? shown_[n] : nullptr;
-      shown(r.fill, i == pressed_);
-      shown(r.line, j && n + 1 < shown_.size() && i + 1 < count_);
-      for (lv_obj_t *o : {r.times, r.duration, r.more, r.clock}) shown(o, j != nullptr);
-      for (int k = 0; k < MAX_MARKS; k++) {
-        shown(r.chips[k], false);
-        shown(r.icons[k], false);
-        shown(r.names[k], false);
-        shown(r.next[k], false);
-        r.signs[k].hide();
-      }
-      if (!j) {
-        shown(r.badge, false);
-        shown(r.badge_text, false);
-        continue;
-      }
-      // Every row as wide: the narrow column of keys at the right stays free.
-      const int row_w = room_;
-      lv_obj_set_width(r.fill, row_w);
-      lv_obj_set_width(r.line, row_w - ui::px(24));
-      const int pad = ui::px(12), right = row_w - pad;
-      const int th = ui::line_height(times_font_);
-      const int top = i * row_h_ + (row_h_ - th - ui::px(4) - chip_h_) / 2;
-      const int y2 = top + th + ui::px(4);
-      // Line one: the times, and the minutes until it leaves within the hour (blue for the first).
-      ui::set_text(r.times, clock_of(j->departs()) + arrow(times_font_) + clock_of(j->arrives()));
-      ui::set_color(r.times, theme::INK);
-      lv_obj_set_size(r.times, ui::text_width(lv_label_get_text(r.times), times_font_) + ui::px(4), th);
-      lv_obj_set_pos(r.times, pad, top);
-      const uint32_t now = tessera::epoch();
-      std::string until;
-      if (now && j->departs() <= now + 59) until = T(plugin_, "now");
-      else if (now && j->departs() <= now + 3600)
-        until = tessera::format(T(plugin_, "minutes"), static_cast<long>((j->departs() - now) / 60));
-      shown(r.badge, !until.empty());
-      shown(r.badge_text, !until.empty());
-      if (!until.empty()) {
-        const int bh = ui::line_height(Font::BODY) + ui::px(4), bw = ui::text_width(until, Font::BODY) + ui::px(20);
-        const bool first = n == 0;
-        lv_obj_set_size(r.badge, bw, bh);
-        lv_obj_set_pos(r.badge, right - bw, top + (th - bh) / 2);
-        lv_obj_set_style_radius(r.badge, bh / 2, 0);
-        ui::set_fill(r.badge, Tone::NORMAL, first ? theme::ACCENT : theme::TRACK);
-        ui::set_text(r.badge_text, until);
-        ui::set_color(r.badge_text, first ? theme::ON_ACCENT : theme::INK);
-        lv_obj_set_size(r.badge_text, bw, ui::line_height(Font::BODY));
-        lv_obj_set_pos(r.badge_text, right - bw, top + (th - bh) / 2 + ui::px(2));
-      }
-      // Line two: how long it takes at the right (after the NS price, with the option on), the vehicles as chips from
-      // the left.
-      // The clock with the duration at the right; the price before them, on its own ("€ 16,20 train").
-      const std::string price = plugin_->price_text(*j);
-      const std::string dur = duration_text(plugin_, j->arrives() - j->departs());
-      const int dw = ui::text_width(dur, Font::BODY) + ui::px(2);
-      const int cw = icons_ ? ui::text_width(ui::icon(ICON_CLOCK), Font::ICON_SMALL) : 0;
-      ui::set_text(r.duration, dur);
-      ui::set_color(r.duration, theme::MUTED);
-      lv_obj_set_size(r.duration, dw, ui::line_height(Font::BODY));
-      lv_obj_set_pos(r.duration, right - dw, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
-      lv_obj_set_size(r.clock, cw + ui::px(2), chip_h_);
-      lv_obj_set_pos(r.clock, right - dw - cw - ui::px(4), y2);
-      ui::set_color(r.clock, theme::MUTED);
-      const int pw = price.empty() ? 0 : ui::text_width(price, Font::BODY) + ui::px(2);
-      shown(r.price, pw > 0);
-      ui::set_text(r.price, price);
-      ui::set_color(r.price, theme::MUTED);
-      lv_obj_set_size(r.price, std::max(1, pw), ui::line_height(Font::BODY));
-      lv_obj_set_pos(r.price, right - dw - cw - ui::px(14) - pw, y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
-      // The vehicles take the room they need first; the price only where it is left (else it stays for the steps).
-      const int limit = right - dw - cw - ui::px(16);
-      std::vector<const Leg *> marks;
-      for (size_t l = 0; l < j->legs.size(); l++)
-        if (!transfer_walk(j->legs, l)) marks.push_back(&j->legs[l]);
-      int x = pad, drawn = 0;
-      const int nx = icons_ ? ui::text_width(ui::icon(ICON_NEXT), Font::ICON_SMALL) + ui::px(4) : ui::px(12);
-      for (int k = 0; k < MAX_MARKS && k < static_cast<int>(marks.size()); k++) {
-        const Leg &leg = *marks[k];
-        const Vehicle v = vehicle_of(leg.mode.c_str());
-        const std::string icon = icons_ ? glyph_of(v) : "";
-        const std::string letter = icons_ && icon.empty() ? letter_of(plugin_, v) : "";
-        const int iw = !icon.empty() ? ui::text_width(icon, Font::ICON_SMALL) : !letter.empty() ? r.signs[k].side() : 0;
-        const bool foot = leg.walk() && icons_;
-        const std::string name = foot ? std::string() : name_of(plugin_, leg);
-        const int cpad = ui::px(8);
-        const int room = limit - x - 2 * cpad - iw - ui::px(4) - (k + 1 < static_cast<int>(marks.size()) ? nx : 0);
-        if (room < (foot ? 0 : ui::px(24))) break;
-        const int nw = foot ? 0 : std::min(ui::text_width(name, Font::BODY) + ui::px(2), room);
-        const int w = foot ? cpad + iw + cpad : cpad + iw + (iw ? ui::px(4) : 0) + nw + cpad;
-        lv_obj_set_size(r.chips[k], w, chip_h_);
-        lv_obj_set_pos(r.chips[k], x, y2);
-        lv_obj_set_style_radius(r.chips[k], chip_h_ / 2, 0);
-        ui::set_fill(r.chips[k], Tone::NORMAL, theme::TRACK);  // on the panel: a shade of its own
-        shown(r.chips[k], true);
-        if (!icon.empty()) {
-          ui::set_text(r.icons[k], icon);
-          ui::set_color(r.icons[k], mark_of(v));
-          lv_obj_set_size(r.icons[k], iw + ui::px(2), chip_h_);
-          lv_obj_set_pos(r.icons[k], x + cpad, y2);
-          shown(r.icons[k], true);
-        } else if (!letter.empty()) {
-          r.signs[k].show(letter, mark_of(v), x + cpad, y2, chip_h_);
-        }
-        if (nw) {
-          ui::set_text(r.names[k], name);
-          ui::set_color(r.names[k], theme::INK);
-          lv_obj_set_size(r.names[k], nw, ui::line_height(Font::BODY));
-          lv_obj_set_pos(r.names[k], x + cpad + iw + ui::px(4), y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
-          shown(r.names[k], true);
-        }
-        x += w;
-        drawn++;
-        if (k + 1 < static_cast<int>(marks.size()) && k + 1 < MAX_MARKS) {
-          lv_obj_set_size(r.next[k], nx, chip_h_);
-          lv_obj_set_pos(r.next[k], x + ui::px(2), y2);
-          ui::set_color(r.next[k], theme::SUBTLE);
-          shown(r.next[k], true);
-          x += nx;
-        }
-      }
-      const int rest = static_cast<int>(marks.size()) - drawn;
-      ui::set_text(r.more, rest > 0 ? "+" + std::to_string(rest) : "");
-      ui::set_color(r.more, theme::MUTED);
-      lv_obj_set_size(r.more, std::max(1, ui::text_width("+9", Font::BODY) + ui::px(4)), ui::line_height(Font::BODY));
-      lv_obj_set_pos(r.more, x + ui::px(4), y2 + (chip_h_ - ui::line_height(Font::BODY)) / 2);
-      // Where the vehicles end ("+2" included): the price shows only if it fits after them.
-      const int chips_end = x + (rest > 0 ? ui::px(4) + ui::text_width("+" + std::to_string(rest), Font::BODY) : 0);
-      if (pw && chips_end + ui::px(10) > right - dw - cw - ui::px(14) - pw) shown(r.price, false);
+      shown(r.fill, j && i == pressed_);
+      // As on the tile: what it shows in the middle of its part, the hairline halfway to the next.
+      const int y = top_ + i * look_.row_h + (look_.row_h - content_h) / 2;
+      r.row.paint(plugin_, look_, j, now, n == 0, j && n + 1 < shown_.size() && i + 1 < count_, inset_, y,
+                  room_ - 2 * inset_, top_ + (i + 1) * look_.row_h);
     }
     // The scroll bar: up a page, or Earlier on the first; down a page, or Later on the last.
     const bool up = page_ > 0, down = page_ + 1 < pages();
@@ -1699,8 +1620,8 @@ class ListCard : public tessera::Card, public Lit {
   }
 
   JourneyPlanner *plugin_;
-  int tile_ = -1, w_ = 0, h_ = 0, row_h_ = 1, key_ = 0, key_w_ = 0, count_ = 1, page_ = 0, room_ = 1, chip_h_ = 1;
-  Font times_font_ = Font::BODY_LARGE;
+  int tile_ = -1, w_ = 0, h_ = 0, key_w_ = 0, count_ = 1, page_ = 0, room_ = 1, inset_ = 0, top_ = 0;
+  RowLook look_;
   int pressed_ = -1;  // the row tapped, grey until its steps open
   int up_y_ = 0;      // where the key at the top starts: under the time
   CardClock clock_;
@@ -1750,9 +1671,10 @@ class TripCard : public tessera::Card {
     // without them the steps take the whole width.
     key_w_ = ui::line_height(Font::ICON_SMALL) + ui::px(14);
     count_ = std::max(1, std::min(MAX_LINES, height_ / line_h_));
-    // The steps on one rounded panel, as a phone's list, their text a little in from its edges.
-    inset_ = ui::px(10);
-    panel_ = ui::block(parent, theme::RAISED);
+    // The steps on one rounded panel of the tile's colour, their text a little in from its edges; a ride, a walk and a
+    // wait with their icon in a darker island, as the tile's vehicles.
+    inset_ = ui::px(14);
+    panel_ = ui::block(parent, theme::CARD);
     lv_obj_set_pos(panel_, 0, 0);
     lv_obj_set_size(panel_, width_, height_);
     lv_obj_set_style_radius(panel_, ui::px(16), 0);
@@ -1771,6 +1693,8 @@ class TripCard : public tessera::Card {
       lv_label_set_long_mode(l.text, LV_LABEL_LONG_MODE_DOTS);
       lv_obj_set_style_text_align(l.right, LV_TEXT_ALIGN_RIGHT, 0);
       lv_obj_set_pos(l.right, 0, y);
+      l.island = ui::block(parent, theme::RAISED);
+      shown(l.island, false);
       l.icon = ui::label(parent, Font::ICON_SMALL, theme::MARK_BLUE);
       l.sign.create(parent);
       lv_obj_set_size(l.icon, ui::line_height(Font::ICON_SMALL) + ui::px(4), ui::line_height(Font::ICON_SMALL));
@@ -1809,7 +1733,9 @@ class TripCard : public tessera::Card {
   void on_theme() override {
     clock_.theme();
     rail_.theme();
-    ui::set_fill(panel_, Tone::NORMAL, theme::RAISED);
+    ui::set_fill(panel_, Tone::NORMAL, theme::CARD);
+    for (Line &l : lines_)
+      if (l.island) ui::set_fill(l.island, Tone::NORMAL, theme::RAISED);
     paint();
   }
 
@@ -1825,7 +1751,7 @@ class TripCard : public tessera::Card {
     std::string stop;   // a stop: what kind it is (BUS, RAIL, ...); "" for one of no known kind
   };
   struct Line {
-    lv_obj_t *time{}, *text{}, *icon{}, *right{};
+    lv_obj_t *time{}, *text{}, *icon{}, *right{}, *island{};
     Sign sign;
   };
 
@@ -1912,6 +1838,7 @@ class TripCard : public tessera::Card {
         ui::set_text(l.time, "");
         ui::set_text(l.text, "");
         ui::set_text(l.icon, "");
+        shown(l.island, false);
         l.sign.hide();
         ui::set_text(l.right, "");
         continue;
@@ -1943,9 +1870,19 @@ class TripCard : public tessera::Card {
       ui::set_color(l.icon, colour);
       const int ix = text_x_ + (ride ? icon_w_ : 0);
       lv_obj_set_x(l.icon, ix);
+      // A ride, a walk or a wait: its icon in an island, as on the tile.
+      const int chip_h = std::min(line_h_ - ui::px(2), ui::line_height(Font::ICON_SMALL) + ui::px(6));
+      const int glyph_w = !icon.empty() ? ui::text_width(icon, Font::ICON_SMALL) : !letter.empty() ? l.sign.side() : 0;
+      const int ipad = ui::px(7);
+      shown(l.island, ride && glyph_w > 0);
+      if (ride && glyph_w > 0) {
+        lv_obj_set_size(l.island, glyph_w + 2 * ipad, chip_h);
+        lv_obj_set_pos(l.island, ix - ipad, page_line(i) + (line_h_ - chip_h) / 2);
+        lv_obj_set_style_radius(l.island, chip_h / 2, 0);
+      }
       if (!letter.empty()) l.sign.show(letter, colour, ix, (page_line(i)) , line_h_);
       else l.sign.hide();
-      const int indent = !icons_ ? (s.quiet ? icon_w_ : 0) : stop ? icon_w_ : 2 * icon_w_;
+      const int indent = !icons_ ? (s.quiet ? icon_w_ : 0) : stop ? icon_w_ : 2 * icon_w_ + ui::px(4);
       // How long the ride or walk takes, at the right; the words beside it end before it.
       ui::set_text(l.right, s.right);
       ui::set_color(l.right, theme::MUTED);
