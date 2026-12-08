@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1 - 2026-12-09
+- The NS price as NS's own API definition has it: the v2 price answers with one price under "payload"
+  (totalPriceInCents, travelClass, travelDiscount), asked for second class as travelClass=2.
+
 ## 0.13.0 - 2026-12-09
 - NS prices from the v2 price: NS answers the v3 one with an error (HTTP 500) for the product Ns-App. A price NS
   answers with an error is not asked again until the screen starts again; after any failed NS ask the next waits ten

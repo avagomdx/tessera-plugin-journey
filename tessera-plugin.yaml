@@ -2,7 +2,7 @@
 # route planner), with the steps of each journey a tap away. Every field is explained in docs/MANIFEST.md of
 # tessera-plugins.
 id: journey_planner
-version: 0.13.0
+version: 0.13.1
 # 0.27: twelve fields per leg (eight before 0.27).
 api: "0.27"
 icon: train
@@ -186,15 +186,15 @@ fetch:
       limit: 1
   - id: ns_price
     asked: [from, to, key]
-    # The v2 price: NS answers v3 with an error (HTTP 500) for the product Ns-App. Its prices: each option's total
-    # prices, per class and discount, in cents.
-    url: https://gateway.apiportal.ns.nl/reisinformatie-api/api/v2/price?fromStation={from}&toStation={to}
+    # The v2 price (NS answers v3 with an error, HTTP 500, for the product Ns-App), as NS's own API definition has it:
+    # one price under "payload", for second class, one way, one adult, in cents.
+    url: https://gateway.apiportal.ns.nl/reisinformatie-api/api/v2/price?fromStation={from}&toStation={to}&travelClass=2&travelType=single&adults=1
     headers: { Ocp-Apim-Subscription-Key: "{key}" }
     every: 7d
     map:
-      items: "$.payload.priceOptions[*].totalPrices[*]"
+      items: "$.payload"
       fields:
-        cents: { path: price, as: number }
-        class: classType
-        discount: discountType
-      limit: 24
+        cents: { path: totalPriceInCents, as: number }
+        class: travelClass
+        discount: travelDiscount
+      limit: 1
