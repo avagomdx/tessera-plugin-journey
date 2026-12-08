@@ -33,6 +33,35 @@ inline bool transfer_walk(const std::vector<Leg> &legs, size_t i) {
   return legs[i].end <= legs[i].at + TRANSFER_WALK_S;
 }
 
+// A train (NS prices only trains: not a metro, a tram or a bus).
+inline bool rail_leg(const Leg &leg) { return leg.mode.find("RAIL") != std::string::npos; }
+
+// The train parts of a journey, as NS prices them: from where the first train of a run of trains leaves to where the
+// last arrives (the walks and waits of a change between two trains stay inside one part). A bus between two trains
+// makes two parts.
+inline std::vector<std::pair<std::string, std::string>> rail_parts(const std::vector<Leg> &legs) {
+  std::vector<std::pair<std::string, std::string>> out;
+  bool open = false;
+  for (size_t i = 0; i < legs.size(); i++) {
+    const Leg &leg = legs[i];
+    if (rail_leg(leg)) {
+      if (open) out.back().second = leg.to;
+      else out.push_back({leg.from, leg.to});
+      open = true;
+    } else if (!transfer_walk(legs, i)) {
+      open = false;
+    }
+  }
+  return out;
+}
+
+// Whether every ride of a journey is a train (walks aside): its price is then the whole journey's.
+inline bool only_rail(const std::vector<Leg> &legs) {
+  for (const Leg &leg : legs)
+    if (!leg.walk() && !rail_leg(leg)) return false;
+  return true;
+}
+
 // The words and formats the steps need, from the plugin (its translations, the screen's clock).
 struct StepWords {
   std::string walk;          // "Walk"

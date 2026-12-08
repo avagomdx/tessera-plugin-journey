@@ -62,7 +62,11 @@
     "metro_letter": "U",
     "ferry_letter": "F",
     "earlier": "Früher",
-    "later": "Später"
+    "later": "Später",
+    "price": "{p} €",
+    "decimal_mark": ",",
+    "price_rail": "{price} Zug",
+    "price_line": "Zug: {price} (2. Klasse, voller Tarif, NS)"
   },
   "app": {
     "name": "Reiseplaner",
@@ -88,6 +92,10 @@
     "lang_de": "Deutsch",
     "lang_fr": "Français",
     "lang_es": "Español",
-    "lang_it": "Italiano"
+    "lang_it": "Italiano",
+    "ns_key": "NS-API-Schlüssel",
+    "ns_key_hint": "Optional, für Zugpreise: der Primary Key des Produkts Ns-App auf apiportal.ns.nl. Bleibt in der App, nie auf dem Bildschirm.",
+    "ns_prices": "NS-Preise zeigen",
+    "ns_prices_hint": "Der Preis des Zuganteils jeder Verbindung (2. Klasse, einfache Fahrt, voller Tarif), von NS. Braucht den NS-API-Schlüssel des Plugins."
   }
 }

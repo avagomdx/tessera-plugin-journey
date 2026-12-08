@@ -62,7 +62,11 @@
     "metro_letter": "M",
     "ferry_letter": "F",
     "earlier": "Antes",
-    "later": "Después"
+    "later": "Después",
+    "price": "{p} €",
+    "decimal_mark": ",",
+    "price_rail": "{price} tren",
+    "price_line": "Tren: {price} (2ª clase, tarifa completa, NS)"
   },
   "app": {
     "name": "Planificador de viajes",
@@ -88,6 +92,10 @@
     "lang_de": "Deutsch",
     "lang_fr": "Français",
     "lang_es": "Español",
-    "lang_it": "Italiano"
+    "lang_it": "Italiano",
+    "ns_key": "Clave API de NS",
+    "ns_key_hint": "Opcional, para precios de tren: la clave principal del producto Ns-App en apiportal.ns.nl. Se queda en la app, nunca en la pantalla.",
+    "ns_prices": "Mostrar precios de NS",
+    "ns_prices_hint": "El precio del tramo en tren de cada viaje (2ª clase, solo ida, tarifa completa), de NS. Necesita la clave API de NS del plugin."
   }
 }

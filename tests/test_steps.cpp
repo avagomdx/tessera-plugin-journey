@@ -66,6 +66,9 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < legs.size(); i++)
       if (!transfer_walk(legs, i)) printf(" [%s]", legs[i].walk() ? "walk" : legs[i].line.c_str());
     printf("\n");
+    printf("---- train parts (%s):", only_rail(legs) ? "only trains" : "with other vehicles");
+    for (const auto &part : rail_parts(legs)) printf(" [%s -> %s]", part.first.c_str(), part.second.c_str());
+    printf("\n");
     for (const Step &s : steps_of(legs, w))
       printf("%6s %-14s %s%s%s\n", s.at ? w.clock(s.at).c_str() : "", s.stop.empty() ? "" : ("[" + s.stop + "]").c_str(),
              s.quiet ? "    " : "", s.text.c_str(),

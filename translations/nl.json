@@ -62,7 +62,11 @@
     "metro_letter": "M",
     "ferry_letter": "V",
     "earlier": "Eerder",
-    "later": "Later"
+    "later": "Later",
+    "price": "€ {p}",
+    "decimal_mark": ",",
+    "price_rail": "{price} trein",
+    "price_line": "Trein: {price} (2e klas, vol tarief, NS)"
   },
   "app": {
     "name": "Reisplanner",
@@ -88,6 +92,10 @@
     "lang_de": "Deutsch",
     "lang_fr": "Français",
     "lang_es": "Español",
-    "lang_it": "Italiano"
+    "lang_it": "Italiano",
+    "ns_key": "NS API-sleutel",
+    "ns_key_hint": "Optioneel, voor treinprijzen: de primary key van het product Ns-App op apiportal.ns.nl. Blijft in de app, nooit op het scherm.",
+    "ns_prices": "NS-prijzen tonen",
+    "ns_prices_hint": "De prijs van het treindeel van elke reis (2e klas, enkele reis, vol tarief), van NS. Werkt met de NS API-sleutel van de plugin."
   }
 }

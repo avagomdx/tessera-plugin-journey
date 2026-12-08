@@ -433,6 +433,7 @@ void JourneyPlanner::on_interval(uint32_t now_ms) {
     version_++;
   }
   pump();
+  if (now_ms - seen_ms_ <= 5000) pump_ns(now_ms);
   if (!screen_.valid() || now_ms - seen_ms_ > 5000) return;  // nobody sees the journeys: ask nothing
   // The first answer as often as its journey needs it (cache.h, refresh_ms): every two minutes within half an hour,
   // every ten within two hours, once an hour further away; half a minute after a failure.
@@ -463,6 +464,87 @@ static std::string iso_time(uint32_t epoch) {
 }
 
 
+// ---- NS prices ----
+
+int JourneyPlanner::rail_price(const Journey &j) {
+  if (!ns_on_) return PRICE_NONE;
+  const auto parts = rail_parts(j.legs);
+  if (parts.empty()) return PRICE_NONE;
+  int total = 0;
+  bool waiting = false;
+  for (const auto &part : parts) {
+    std::string codes[2];
+    for (int e = 0; e < 2; e++) {
+      const std::string &name = e ? part.second : part.first;
+      auto it = ns_codes_.find(name);
+      if (it == ns_codes_.end()) it = ns_codes_.emplace(name, "?").first;
+      if (it->second == "-") return PRICE_NONE;
+      codes[e] = it->second;
+    }
+    if (codes[0] == "?" || codes[0] == "~" || codes[1] == "?" || codes[1] == "~") {
+      waiting = true;
+      continue;
+    }
+    const std::string key = codes[0] + "|" + codes[1];
+    auto it = ns_prices_.find(key);
+    if (it == ns_prices_.end()) it = ns_prices_.emplace(key, WANTED).first;
+    if (it->second == PRICE_NONE) return PRICE_NONE;
+    if (it->second < 0) waiting = true;
+    else total += it->second;
+  }
+  return waiting ? PRICE_WAIT : total;
+}
+
+std::string JourneyPlanner::price_text(const Journey &j) {
+  const int cents = rail_price(j);
+  if (cents < 0) return "";
+  char euros[16];
+  snprintf(euros, sizeof euros, "%d%s%02d", cents / 100, word("decimal_mark"), cents % 100);
+  const std::string price = tessera::fill(word("price"), "p", euros);
+  return only_rail(j.legs) ? price : tessera::fill(word("price_rail"), "price", price);
+}
+
+// One NS ask at a time: a station's code first, then a price whose two codes are known.
+void JourneyPlanner::pump_ns(uint32_t now_ms) {
+  if (!ns_on_) return;
+  if (ns_ask_ && now_ms - ns_sent_ms_ < 20000) return;
+  if (ns_ask_) {  // no answer in 20 seconds: ask it again later
+    if (ns_asked_station_) ns_codes_[ns_asked_] = "?";
+    else ns_prices_[ns_asked_] = WANTED;
+    ns_ask_ = 0;
+  }
+  if (ns_failed_ms_ && now_ms - ns_failed_ms_ < 30000) return;
+  if (!spend(false, true)) return;
+  JsonDocument request;
+  for (auto &it : ns_codes_) {
+    if (it.second != "?") continue;
+    request["ask"] = "fetch:ns_station";
+    request["data"]["q"] = it.first;
+    it.second = "~";
+    ns_asked_ = it.first;
+    ns_asked_station_ = true;
+    break;
+  }
+  if (request["ask"].isNull()) {
+    for (auto &it : ns_prices_) {
+      if (it.second != WANTED) continue;
+      const size_t bar = it.first.find('|');
+      request["ask"] = "fetch:ns_price";
+      request["data"]["from"] = it.first.substr(0, bar);
+      request["data"]["to"] = it.first.substr(bar + 1);
+      it.second = PRICE_WAIT;
+      ns_asked_ = it.first;
+      ns_asked_station_ = false;
+      break;
+    }
+  }
+  if (request["ask"].isNull()) return;
+  spend(false);
+  ns_ask_ = tessera::send(this, request.as<JsonObjectConst>());
+  ns_sent_ms_ = now_ms;
+  if (!ns_ask_) ns_failed_ms_ = now_ms;
+}
+
 void JourneyPlanner::search(const std::string &query) {
   JsonDocument request;
   request["ask"] = "fetch:stop_search";
@@ -490,6 +572,34 @@ void JourneyPlanner::on_message(JsonObjectConst m) {
     // An answer of the journeys after or before the first: it takes the place of what its ask had before.
     const std::vector<Leg> legs = ok ? legs_of(m["result"]["items"].as<JsonArrayConst>()) : std::vector<Leg>();
     for (Held &h : held_) h.cache.answered(re, ok, legs, millis());
+  } else if (re && re == ns_ask_) {
+    ns_ask_ = 0;
+    if (!ok) {
+      // No key, NS not reachable, or a name NS does not take: ask again in half a minute at the earliest; the price
+      // stays out meanwhile.
+      ns_failed_ms_ = millis();
+      if (ns_asked_station_) ns_codes_[ns_asked_] = "?";
+      else ns_prices_[ns_asked_] = WANTED;
+      return;
+    }
+    ns_failed_ms_ = 0;
+    JsonArrayConst items = m["result"]["items"].as<JsonArrayConst>();
+    if (ns_asked_station_) {
+      const char *code = items.size() ? (items[0]["code"] | "") : "";
+      ns_codes_[ns_asked_] = *code ? code : "-";
+    } else {
+      // Second class, one way, without a discount; else the lowest second-class price there is.
+      int full = -1, lowest = -1;
+      for (JsonObjectConst p : items) {
+        const int cents = p["cents"] | -1;
+        const std::string cls = p["class"] | "";
+        const std::string discount = p["discount"] | "";
+        if (cents < 0 || (!cls.empty() && cls != "SECOND_CLASS")) continue;
+        if (discount.empty() || discount == "NONE" || discount == "NO_DISCOUNT") full = full < 0 ? cents : full;
+        lowest = lowest < 0 ? cents : std::min(lowest, cents);
+      }
+      ns_prices_[ns_asked_] = full >= 0 ? full : lowest >= 0 ? lowest : PRICE_NONE;
+    }
   } else if (re && re == search_ask_) {
     found_.clear();
     if (ok) {
@@ -567,6 +677,7 @@ class JourneysTile : public tessera::Tile {
     walk_ = c.options["walk"] | 0;
     late_ = c.options["late"] | true;
     plugin_->set_language(c.options["language"] | "auto");
+    plugin_->set_ns(c.options["ns_prices"] | false);
     name_ = c.name ? c.name : "";
     plugin_->remember(tile_, Route{stop_of(c.options["from"]), stop_of(c.options["to"])});
     icons_ = ui::covers(ui::icon(ICON_BUS) + ui::icon(ICON_TRAIN) + ui::icon(ICON_ARROW), Font::ICON_SMALL);
@@ -858,7 +969,10 @@ class JourneysTile : public tessera::Tile {
     // tile of one line per journey beside the times, up to the badge.
     const int y2 = single_ ? r.y + (th - chip_h_) / 2 : r.y + th + line_gap_;
     const bool dur_shown = show_dur_ && !single_;
-    const std::string dur = dur_shown ? duration_text(plugin_, j->arrives() - j->departs()) : "";
+    // With the option NS prices, on a tile wide enough: the price before the duration.
+    const std::string price = dur_shown && width_ >= ui::px(380) ? plugin_->price_text(*j) : "";
+    const std::string dur =
+        dur_shown ? (price.empty() ? "" : price + "  ·  ") + duration_text(plugin_, j->arrives() - j->departs()) : "";
     const int dw = dur_shown ? ui::text_width(dur, Font::BODY) + ui::px(2) : 0;
     const int cw = icons_ && dur_shown ? ui::text_width(ui::icon(ICON_CLOCK), Font::ICON_SMALL) : 0;
     const int dx = width_ - dw;
@@ -1190,8 +1304,10 @@ class ListCard : public tessera::Card, public Lit {
         lv_obj_set_size(r.badge_text, bw, ui::line_height(Font::BODY));
         lv_obj_set_pos(r.badge_text, right - bw, top + (th - bh) / 2 + ui::px(2));
       }
-      // Line two: how long it takes at the right, the vehicles as chips from the left.
-      const std::string dur = duration_text(plugin_, j->arrives() - j->departs());
+      // Line two: how long it takes at the right (after the NS price, with the option on), the vehicles as chips from
+      // the left.
+      const std::string price = plugin_->price_text(*j);
+      const std::string dur = (price.empty() ? "" : price + "  ·  ") + duration_text(plugin_, j->arrives() - j->departs());
       const int dw = ui::text_width(dur, Font::BODY) + ui::px(2);
       const int cw = icons_ ? ui::text_width(ui::icon(ICON_CLOCK), Font::ICON_SMALL) : 0;
       ui::set_text(r.duration, dur);
@@ -1426,6 +1542,14 @@ class TripCard : public tessera::Card {
       for (const ::esphome::journey_planner::Step &st : steps_of(found->legs, w)) {
         const int kind = st.vehicle >= 0 ? static_cast<int>(vehicle_of(found->legs[st.vehicle].mode)) : -1;
         steps_.push_back({st.at, st.text, st.quiet, kind, st.right, st.stop});
+      }
+      // The NS price of its trains, under the last stop.
+      const int cents = plugin_->rail_price(*found);
+      if (cents >= 0) {
+        char euros[16];
+        snprintf(euros, sizeof euros, "%d%s%02d", cents / 100, T(plugin_, "decimal_mark"), cents % 100);
+        const std::string price = tessera::fill(T(plugin_, "price"), "p", euros);
+        steps_.push_back({0, tessera::fill(T(plugin_, "price_line"), "price", price), true});
       }
     }
     page_ = std::min(page_, pages() - 1);

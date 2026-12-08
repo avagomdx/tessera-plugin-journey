@@ -62,7 +62,11 @@
     "metro_letter": "M",
     "ferry_letter": "F",
     "earlier": "Earlier",
-    "later": "Later"
+    "later": "Later",
+    "price": "€{p}",
+    "decimal_mark": ".",
+    "price_rail": "{price} train",
+    "price_line": "Train: {price} (2nd class, full fare, NS)"
   },
   "app": {
     "name": "Journey planner",
@@ -88,6 +92,10 @@
     "lang_de": "Deutsch",
     "lang_fr": "Français",
     "lang_es": "Español",
-    "lang_it": "Italiano"
+    "lang_it": "Italiano",
+    "ns_key": "NS API key",
+    "ns_key_hint": "Optional, for train prices: the primary key of the product Ns-App at apiportal.ns.nl. Kept in the app, never on the screen.",
+    "ns_prices": "Show NS prices",
+    "ns_prices_hint": "The price of the train part of each journey (second class, one way, full fare), from NS. Needs the NS API key of the plugin."
   }
 }

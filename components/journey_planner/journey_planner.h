@@ -5,6 +5,7 @@
 #include "esphome/components/smart_display/plugin_api.h"
 #include <cstdint>
 #include <string>
+#include <map>
 #include <vector>
 #include "steps.h"
 #include "cache.h"
@@ -61,6 +62,18 @@ class JourneyPlanner : public Component, public tessera::Plugin {
   // it (Earlier, three a tap). The journeys already there stay; only what is missing is asked (cache.h).
   void want(int later) { later_wanted_ = later; }
   int wanted() const { return later_wanted_; }
+  // NS prices (the tile's option, any tile that has it on): the price in cents of a journey's train parts, from NS,
+  // asked once a station and a pair of stations and kept. PRICE_WAIT while it is being asked, PRICE_NONE for none (no
+  // train, a station NS does not know, no key).
+  static constexpr int PRICE_WAIT = -1, PRICE_NONE = -2;
+  void set_ns(bool on) {
+    if (on) ns_on_ = true;
+  }
+  bool ns_on() const { return ns_on_; }
+  int rail_price(const Journey &j);
+  // "€ 3,90", or "€ 3,90 train" when the journey has more than trains; "" while there is none.
+  std::string price_text(const Journey &j);
+
   // A tile tells how many journeys it has rows for (after the first); the largest one counts.
   void want_tile(int later) { tile_wanted_ = std::max(tile_wanted_, later); }
   void want_before(int count) { before_wanted_ = count; }
@@ -182,6 +195,16 @@ class JourneyPlanner : public Component, public tessera::Plugin {
     uint32_t used_ms = 0;
   };
   std::vector<Held> held_;
+  // NS: station codes by name ("?" wanted, "~" being asked, "-" none) and prices by "code|code" (cents; PRICE_WAIT,
+  // PRICE_NONE, or WANTED), one ask at a time, half a minute apart after one failed.
+  static constexpr int WANTED = -3;
+  bool ns_on_ = false;
+  std::map<std::string, std::string> ns_codes_;
+  std::map<std::string, int> ns_prices_;
+  uint32_t ns_ask_ = 0, ns_sent_ms_ = 0, ns_failed_ms_ = 0;
+  std::string ns_asked_;  // the name or the pair of the ask on its way
+  bool ns_asked_station_ = false;
+  void pump_ns(uint32_t now_ms);
   std::vector<Stop> found_;
   std::string search_wait_;
 };
